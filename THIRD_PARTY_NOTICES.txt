@@ -1,0 +1,49 @@
+Keyscribe includes or downloads the following open-source software and models.
+Their copyright notices and licenses apply to those components.
+
+Runtime
+  Python 3.12 (python-build-standalone) ............ PSF License
+  PyTorch / torchaudio (downloaded on first run) ... BSD-3-Clause
+  pywebview ......................................... BSD-3-Clause
+  pythonnet / clr_loader ............................ MIT
+  NumPy, SciPy, Numba, llvmlite ..................... BSD-3-Clause
+  safetensors (Hugging Face) ......................... Apache-2.0
+  librosa ........................................... ISC
+  soundfile, soxr, resampy, audioread ............... BSD / LGPL-2.1+ (libsoxr)
+  FFmpeg (via imageio-ffmpeg) ....................... LGPL/GPL (see ffmpeg.org/legal.html)
+  Verovio (music engraving) ......................... LGPL-3.0
+  PyMuPDF / MuPDF ................................... AGPL-3.0
+  mido, pretty_midi, mir_eval ....................... MIT
+  mutagen ........................................... GPL-2.0-or-later
+  Pyphen (hyphenation) .............................. GPL/LGPL/MPL (tri-licensed)
+  tiktoken, regex, requests and other utilities ..... MIT / Apache-2.0 / BSD
+
+AI models and model code
+  BS-RoFormer (Lu et al., ByteDance) — implementation adapted from lucidrains/BS-RoFormer
+    and ZFTurbo/Music-Source-Separation-Training (MIT); "viperx" vocal checkpoint
+    model_bs_roformer_ep_317_sdr_12.9755 distributed by the UVR project.
+  Mel-Band RoFormer (Wang, Lu & Won, ByteDance) — implementation adapted from the same MIT
+    sources; vocal checkpoint by Kimberley Jensen (MIT). Maximum accuracy only.
+  BS-RoFormer SW six-stem model by jarredou (checkpoint "BS-Rofo-SW-Fixed", downloaded for the
+    High and Maximum settings; the hosting repository states no licence, third-party listings
+    give CC BY-NC-SA 4.0 — treat as non-commercial).
+  HT-Demucs 6-stem (Rouard, Massa & Défossez, Meta AI) ........ MIT
+  Transkun v2 (Yan & Duan, ISMIR 2024) ........................ MIT
+  Piano staff / hand separation: "Cluster and Separate" GNN (Foscarin, Karystinaios, Nakamura &
+    Widmer, ISMIR 2024; github.com/CPJKU/piano_svsep) ......... MIT (code and weights);
+    re-implemented in NumPy/PyTorch and fine-tuned by Keyscribe on the DCML Romantic Piano
+    Corpus (CC BY-NC-SA 4.0) and the OpenScore Lieder Corpus (CC0) — the fine-tuned weights
+    inherit the non-commercial terms.
+  hFT-Transformer (Toyama et al., Sony, ISMIR 2023) ........... MIT (code);
+    checkpoint CC BY-NC-SA 4.0 (trained on MAESTRO v3) — non-commercial use. High and Maximum.
+  Aria-AMT (Bradshaw & Colton, EleutherAI) .................... Apache-2.0 (code, re-implemented
+    inference); checkpoint published in the aria-midi repository under CC BY-NC-SA 4.0 —
+    non-commercial use. Maximum accuracy only.
+  Beat This! (Foscarin, Schlüter & Widmer, ISMIR 2024) ........ MIT (code), CC BY 4.0 (weights)
+  Whisper large-v2 (OpenAI) ................................... MIT
+  stable-ts (jianfch) ......................................... MIT
+  CREPE / torchcrepe (Kim et al.; Morrison) ................... MIT
+
+Sounds
+  Salamander Grand Piano V3 by Alexander Holm (sfzinstruments FLAC edition) — CC BY 3.0.
+    A reduced set (30 notes x 4 velocity layers, trimmed, Ogg Vorbis) plays the "Notes" view.

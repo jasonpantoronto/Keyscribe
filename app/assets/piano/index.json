@@ -1,0 +1,162 @@
+{
+ "source": "Salamander Grand Piano V3 (Alexander Holm, CC BY 3.0)",
+ "sr": 44100,
+ "layers": [
+  4,
+  8,
+  11,
+  14
+ ],
+ "notes": [
+  {
+   "name": "A0",
+   "midi": 21,
+   "file": "A0"
+  },
+  {
+   "name": "C1",
+   "midi": 24,
+   "file": "C1"
+  },
+  {
+   "name": "D#1",
+   "midi": 27,
+   "file": "Ds1"
+  },
+  {
+   "name": "F#1",
+   "midi": 30,
+   "file": "Fs1"
+  },
+  {
+   "name": "A1",
+   "midi": 33,
+   "file": "A1"
+  },
+  {
+   "name": "C2",
+   "midi": 36,
+   "file": "C2"
+  },
+  {
+   "name": "D#2",
+   "midi": 39,
+   "file": "Ds2"
+  },
+  {
+   "name": "F#2",
+   "midi": 42,
+   "file": "Fs2"
+  },
+  {
+   "name": "A2",
+   "midi": 45,
+   "file": "A2"
+  },
+  {
+   "name": "C3",
+   "midi": 48,
+   "file": "C3"
+  },
+  {
+   "name": "D#3",
+   "midi": 51,
+   "file": "Ds3"
+  },
+  {
+   "name": "F#3",
+   "midi": 54,
+   "file": "Fs3"
+  },
+  {
+   "name": "A3",
+   "midi": 57,
+   "file": "A3"
+  },
+  {
+   "name": "C4",
+   "midi": 60,
+   "file": "C4"
+  },
+  {
+   "name": "D#4",
+   "midi": 63,
+   "file": "Ds4"
+  },
+  {
+   "name": "F#4",
+   "midi": 66,
+   "file": "Fs4"
+  },
+  {
+   "name": "A4",
+   "midi": 69,
+   "file": "A4"
+  },
+  {
+   "name": "C5",
+   "midi": 72,
+   "file": "C5"
+  },
+  {
+   "name": "D#5",
+   "midi": 75,
+   "file": "Ds5"
+  },
+  {
+   "name": "F#5",
+   "midi": 78,
+   "file": "Fs5"
+  },
+  {
+   "name": "A5",
+   "midi": 81,
+   "file": "A5"
+  },
+  {
+   "name": "C6",
+   "midi": 84,
+   "file": "C6"
+  },
+  {
+   "name": "D#6",
+   "midi": 87,
+   "file": "Ds6"
+  },
+  {
+   "name": "F#6",
+   "midi": 90,
+   "file": "Fs6"
+  },
+  {
+   "name": "A6",
+   "midi": 93,
+   "file": "A6"
+  },
+  {
+   "name": "C7",
+   "midi": 96,
+   "file": "C7"
+  },
+  {
+   "name": "D#7",
+   "midi": 99,
+   "file": "Ds7"
+  },
+  {
+   "name": "F#7",
+   "midi": 102,
+   "file": "Fs7"
+  },
+  {
+   "name": "A7",
+   "midi": 105,
+   "file": "A7"
+  },
+  {
+   "name": "C8",
+   "midi": 108,
+   "file": "C8"
+  }
+ ]
+}

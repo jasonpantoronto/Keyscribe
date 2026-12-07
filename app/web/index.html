@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyscribe</title>
+<link rel="icon" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app" class="booting">
+  <!-- ============================== sidebar ============================== -->
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="/static/logo.svg" alt="" class="brand-logo">
+      <span class="brand-name">Keyscribe</span>
+    </div>
+    <button class="btn primary block" id="btn-new" title="Open a song (Ctrl+O)">
+      <svg class="i"><use href="#i-plus"/></svg><span>New sheet</span>
+    </button>
+    <div class="lib-head"><span>Library</span><span class="lib-count" id="lib-count"></span></div>
+    <div class="library" id="library" role="list"></div>
+    <div class="sidebar-foot">
+      <button class="engine-pill" id="engine-pill" title="AI engine status">
+        <span class="dot"></span><span class="engine-text" id="engine-text">Checking…</span>
+      </button>
+      <button class="icon-btn" id="btn-settings" title="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
+    </div>
+  </aside>
+
+  <!-- ============================== main ============================== -->
+  <main class="main" id="main">
+
+    <!-- first-run setup -->
+    <section class="view" id="view-setup" hidden>
+      <div class="setup-card">
+        <img src="/static/logo.svg" alt="" class="setup-logo">
+        <h1>Welcome to Keyscribe</h1>
+        <p class="lead">One quick, one-time step: Keyscribe downloads its AI engine into the folder you installed it in. After that everything runs privately on your PC.</p>
+        <div class="gpu-line" id="setup-gpu"><svg class="i"><use href="#i-chip"/></svg><span></span></div>
+        <ul class="component-list" id="setup-components"></ul>
+        <div class="setup-progress" id="setup-progress" hidden>
+          <div class="sp-label"><span id="setup-stage">Preparing…</span><span id="setup-pct">0%</span></div>
+          <div class="bar"><div class="bar-fill" id="setup-bar"></div></div>
+          <div class="sp-sub" id="setup-sub"></div>
+        </div>
+        <div class="setup-error" id="setup-error" hidden></div>
+        <div class="setup-actions">
+          <button class="btn primary large" id="btn-setup-start"><svg class="i"><use href="#i-download"/></svg><span>Install AI engine</span></button>
+          <button class="btn ghost" id="btn-setup-cancel" hidden>Pause</button>
+        </div>
+        <p class="fine">About <span id="setup-size">7 GB</span> download · needs ~12 GB free disk space · resumes if interrupted</p>
+      </div>
+    </section>
+
+    <!-- home / drop zone -->
+    <section class="view" id="view-home" hidden>
+      <div class="home">
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <div class="dz-art" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <h1>Turn any song into piano sheet music</h1>
+          <p>Drop an MP3, WAV, FLAC, M4A — or even a video. Keyscribe removes the vocals, finds the piano and writes out every note, with tempo, time signature, chords and lyrics.</p>
+          <button class="btn primary large" id="btn-choose"><svg class="i"><use href="#i-music"/></svg><span>Choose a song</span></button>
+          <div class="dz-hint">or drag &amp; drop files anywhere · <kbd>Ctrl</kbd>+<kbd>O</kbd></div>
+        </div>
+        <div class="features">
+          <div class="feature"><svg class="i"><use href="#i-mic-off"/></svg><div><b>Vocals removed</b><span>Studio-grade separation isolates the piano</span></div></div>
+          <div class="feature"><svg class="i"><use href="#i-keys"/></svg><div><b>Every note</b><span>Both hands, pedal, dynamics and chord symbols</span></div></div>
+          <div class="feature"><svg class="i"><use href="#i-lyrics"/></svg><div><b>Lyrics included</b><span>Detected automatically, or paste your own</span></div></div>
+        </div>
+        <div class="recent" id="recent" hidden>
+          <div class="section-title">Recent sheets</div>
+          <div class="recent-grid" id="recent-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- processing -->
+    <section class="view" id="view-process" hidden>
+      <div class="process">
+        <div class="proc-card">
+          <div class="proc-head">
+            <div class="proc-art" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="proc-titles">
+              <div class="proc-title" id="proc-title">Song</div>
+              <div class="proc-sub" id="proc-sub"></div>
+            </div>
+          </div>
+          <div class="proc-overall">
+            <div class="po-row"><span id="proc-status">Starting…</span><span id="proc-pct">0%</span></div>
+            <div class="bar big"><div class="bar-fill" id="proc-bar"></div></div>
+            <div class="po-eta" id="proc-eta"></div>
+          </div>
+          <ol class="stages" id="proc-stages"></ol>
+          <div class="proc-notes" id="proc-notes"></div>
+          <div class="proc-error" id="proc-error" hidden>
+            <svg class="i"><use href="#i-alert"/></svg>
+            <div><b>Keyscribe couldn't finish this song</b><span id="proc-error-msg"></span></div>
+          </div>
+          <div class="proc-actions">
+            <button class="btn ghost" id="btn-proc-cancel">Cancel</button>
+            <button class="btn primary" id="btn-proc-retry" hidden><svg class="i"><use href="#i-refresh"/></svg><span>Try again</span></button>
+            <button class="btn ghost danger" id="btn-proc-delete" hidden><svg class="i"><use href="#i-trash"/></svg><span>Remove</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- sheet viewer -->
+    <section class="view" id="view-sheet" hidden>
+      <header class="sheet-bar">
+        <div class="sb-left">
+          <div class="sb-title">
+            <input id="sheet-title" class="title-input" spellcheck="false" aria-label="Title">
+            <div class="sb-meta" id="sheet-meta"></div>
+          </div>
+        </div>
+        <div class="sb-right">
+          <div class="zoom">
+            <button class="icon-btn" id="btn-zoom-out" title="Zoom out"><svg class="i"><use href="#i-minus"/></svg></button>
+            <span id="zoom-label">100%</span>
+            <button class="icon-btn" id="btn-zoom-in" title="Zoom in"><svg class="i"><use href="#i-plus"/></svg></button>
+          </div>
+          <button class="btn ghost" id="btn-lyrics"><svg class="i"><use href="#i-lyrics"/></svg><span>Lyrics</span></button>
+          <button class="btn ghost" id="btn-adjust"><svg class="i"><use href="#i-sliders"/></svg><span>Adjust</span></button>
+          <div class="menu-wrap">
+            <button class="btn primary" id="btn-export"><svg class="i"><use href="#i-download"/></svg><span>Export</span><svg class="i caret"><use href="#i-chevron"/></svg></button>
+            <div class="menu" id="export-menu" hidden>
+              <button data-kind="pdf"><svg class="i"><use href="#i-pdf"/></svg><div><b>PDF sheet music</b><span>Ready to print</span></div></button>
+              <button data-kind="musicxml"><svg class="i"><use href="#i-score"/></svg><div><b>MusicXML</b><span>Edit in MuseScore, Finale, Sibelius, Dorico</span></div></button>
+              <button data-kind="midi"><svg class="i"><use href="#i-midi"/></svg><div><b>MIDI</b><span>Matches the sheet, for DAWs and piano apps</span></div></button>
+              <button data-kind="midi_perf"><svg class="i"><use href="#i-wave"/></svg><div><b>MIDI · performance</b><span>Original timing and expression</span></div></button>
+              <button data-kind="stems"><svg class="i"><use href="#i-stems"/></svg><div><b>Audio stems</b><span>Vocals, instrumental and piano (WAV)</span></div></button>
+              <div class="menu-sep"></div>
+              <button data-kind="pdf" data-saveas="1" class="menu-small"><svg class="i"><use href="#i-folder"/></svg><div><b>Save PDF as…</b></div></button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div class="sheet-body">
+        <div class="pages-area">
+        <div class="pages-wrap" id="pages-wrap">
+          <div class="pages" id="pages"></div>
+          <div class="pages-busy" id="pages-busy" hidden><div class="spinner"></div><span id="pages-busy-text">Updating sheet…</span></div>
+        </div>
+        <div class="player" id="player">
+          <button class="icon-btn" id="btn-prev-bar" title="Previous bar (←)" aria-label="Previous bar"><svg class="i"><use href="#i-prev"/></svg></button>
+          <button class="icon-btn round accent" id="btn-play" title="Play / pause (Space)" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
+          <button class="icon-btn" id="btn-next-bar" title="Next bar (→)" aria-label="Next bar"><svg class="i"><use href="#i-next"/></svg></button>
+          <span class="time" id="play-pos">0:00</span>
+          <div class="scrub" id="scrub" role="slider" aria-label="Position" tabindex="-1">
+            <div class="scrub-track"><div class="scrub-fill" id="scrub-fill"></div></div>
+            <div class="scrub-thumb" id="scrub-thumb"></div>
+            <div class="scrub-tip" id="scrub-tip" hidden></div>
+          </div>
+          <span class="time end" id="play-dur">0:00</span>
+          <div class="seg small" id="play-source" role="tablist" title="What to listen to">
+            <button data-src="mix" class="on" title="The original recording">Song</button><button data-src="piano" title="The piano separated from the recording">Piano</button><button data-src="notes" title="The notes on this sheet, played on a grand piano">Notes</button>
+          </div>
+          <button class="speed" id="btn-speed" title="Playback speed (slower keeps the pitch)">1×</button>
+        </div>
+        </div>
+
+        <aside class="drawer" id="drawer-adjust" hidden>
+          <div class="drawer-head"><b>Adjust</b><button class="icon-btn" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+          <div class="drawer-body">
+            <div class="field"><label for="f-title">Title</label><input id="f-title" type="text" spellcheck="false"></div>
+            <div class="field"><label for="f-artist">Artist / composer</label><input id="f-artist" type="text" spellcheck="false"></div>
+            <div class="field"><label for="f-key">Key</label><select id="f-key"></select></div>
+            <div class="field-row">
+              <div class="field"><label>Transpose</label>
+                <div class="stepper" id="f-transpose"><button data-d="-1" title="Down a semitone">−</button><span>0</span><button data-d="1" title="Up a semitone">+</button></div></div>
+              <div class="field"><label for="f-ts">Time signature</label>
+                <select id="f-ts"><option value="">Auto</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option><option>12/8</option><option>2/2</option></select></div>
+            </div>
+            <div class="field"><label for="f-bpm">Tempo marking (BPM)</label>
+              <div class="inline"><input id="f-bpm" type="number" min="20" max="300" step="1"><button class="mini" id="f-bpm-auto" title="Use the detected tempo">Detected</button></div></div>
+            <div class="field"><label>Beat grid</label>
+              <div class="seg" id="f-scale"><button data-v="0.5">Half time</button><button data-v="1" class="on">Detected</button><button data-v="2">Double time</button></div>
+              <div class="help">Use this if notes look twice too long or too short.</div></div>
+            <div class="field"><label>Bar lines</label>
+              <div class="stepper wide" id="f-baroffset"><button data-d="-1">← Earlier</button><span>0</span><button data-d="1">Later →</button></div>
+              <div class="help">Shift where bars start if beat 1 looks misplaced.</div></div>
+            <div class="field"><label>Layout</label>
+              <div class="seg" id="f-layout"><button data-v="vocal_piano">Voice + piano</button><button data-v="piano">Piano only</button></div></div>
+            <div class="field"><label>Detail</label>
+              <div class="seg" id="f-detail"><button data-v="full">Full</button><button data-v="simple">Simplified</button></div></div>
+            <div class="toggles">
+              <label class="toggle"><input type="checkbox" id="f-chords"><span></span>Chord symbols</label>
+              <label class="toggle"><input type="checkbox" id="f-pedal"><span></span>Pedal marks</label>
+              <label class="toggle"><input type="checkbox" id="f-dynamics"><span></span>Dynamics</label>
+            </div>
+            <div class="field"><label>Paper</label>
+              <div class="seg" id="f-paper"><button data-v="letter">Letter</button><button data-v="a4">A4</button></div></div>
+            <div class="divider"></div>
+            <div class="field"><label for="f-source">What to transcribe</label>
+              <select id="f-source"><option value="auto">Automatic (piano if found)</option><option value="piano">Only the piano</option><option value="full">Whole accompaniment</option></select></div>
+            <div class="field"><label>Accuracy</label>
+              <div class="seg" id="f-quality"><button data-v="fast">Fast</button><button data-v="high">High</button><button data-v="max">Maximum</button></div>
+              <div class="help" id="f-quality-used"></div>
+              <button class="btn ghost block" id="btn-reanalyse"><svg class="i"><use href="#i-refresh"/></svg><span>Re-analyse song</span></button></div>
+          </div>
+        </aside>
+
+        <aside class="drawer" id="drawer-lyrics" hidden>
+          <div class="drawer-head"><b>Lyrics</b><button class="icon-btn" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+          <div class="drawer-body">
+            <div class="lyr-status" id="lyr-status"></div>
+            <textarea id="lyr-text" spellcheck="false" placeholder="Paste the lyrics here…"></textarea>
+            <div class="help">Paste the complete lyrics as they are sung, including repeated choruses. Labels like [Chorus] are ignored. Keyscribe matches every word to the melody.</div>
+            <div class="drawer-actions">
+              <button class="btn primary block" id="btn-lyr-apply"><svg class="i"><use href="#i-check"/></svg><span>Match these lyrics</span></button>
+              <button class="btn ghost block" id="btn-lyr-auto"><svg class="i"><use href="#i-sparkle"/></svg><span>Detect lyrics automatically</span></button>
+            </div>
+            <div class="lyr-progress" id="lyr-progress" hidden><div class="spinner"></div><span>Matching lyrics to the singing…</span></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div class="drop-overlay" id="drop-overlay" hidden><div><svg class="i"><use href="#i-music"/></svg><b>Drop to create sheet music</b></div></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="offline" id="offline" hidden><div class="spinner"></div><span>Reconnecting…</span></div>
+
+  <!-- settings -->
+  <div class="modal" id="settings-modal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head"><b>Settings</b><button class="icon-btn" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="modal-body settings">
+        <div class="set-group"><div class="set-title">Saving</div>
+          <div class="set-row"><div><b>Export folder</b><span id="s-export-dir"></span></div><button class="btn ghost" id="s-export-change">Change…</button></div>
+          <div class="set-row"><div><b>Paper size</b><span>For PDFs and the on-screen sheet</span></div>
+            <div class="seg" id="s-paper"><button data-v="letter">Letter</button><button data-v="a4">A4</button></div></div>
+        </div>
+        <div class="set-group"><div class="set-title">New sheets</div>
+          <div class="set-row"><div><b>Layout</b></div><div class="seg" id="s-layout"><button data-v="vocal_piano">Voice + piano</button><button data-v="piano">Piano only</button></div></div>
+          <div class="set-row"><div><b>Detail</b></div><div class="seg" id="s-detail"><button data-v="full">Full</button><button data-v="simple">Simplified</button></div></div>
+          <div class="set-row"><div><b>Chord symbols</b></div><label class="toggle"><input type="checkbox" id="s-chords"><span></span></label></div>
+          <div class="set-row"><div><b>Pedal marks</b></div><label class="toggle"><input type="checkbox" id="s-pedal"><span></span></label></div>
+          <div class="set-row"><div><b>Dynamics</b></div><label class="toggle"><input type="checkbox" id="s-dynamics"><span></span></label></div>
+          <div class="set-row"><div><b>Lyrics language</b><span>Automatic works for most songs</span></div><select id="s-language"></select></div>
+        </div>
+        <div class="set-group"><div class="set-title">Accuracy</div>
+          <div class="set-row"><div><b>Transcription quality</b><span id="s-quality-desc"></span></div>
+            <div class="seg" id="s-quality"><button data-v="fast">Fast</button><button data-v="high">High</button><button data-v="max">Maximum</button></div></div>
+          <div class="quality-status" id="s-quality-status" hidden><svg class="i"><use href="#i-download"/></svg><span id="s-quality-text"></span>
+            <div class="bar thin" id="s-quality-bar" hidden><div class="bar-fill"></div></div>
+            <button class="mini" id="s-quality-dl" hidden>Download now</button></div>
+        </div>
+        <div class="set-group"><div class="set-title">Performance</div>
+          <div class="set-row"><div><b>Processor</b><span id="s-gpu-line"></span></div>
+            <div class="seg" id="s-device"><button data-v="auto">Automatic</button><button data-v="gpu">GPU</button><button data-v="cpu">CPU</button></div></div>
+          <div class="set-row"><div><b>AI engine</b><span id="s-engine-line"></span></div><button class="btn ghost" id="s-engine-repair">Repair</button></div>
+        </div>
+        <div class="set-group"><div class="set-title">Appearance</div>
+          <div class="set-row"><div><b>Theme</b></div><div class="seg" id="s-theme"><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
+        </div>
+        <div class="set-group about"><div class="set-title">About</div>
+          <p><b>Keyscribe</b> <span id="s-version"></span> — AI piano transcription.</p>
+          <p class="credits">Built on open research: BS-RoFormer and Mel-Band RoFormer (vocal separation), BS-RoFormer SW and HT-Demucs (instrument separation), Transkun v2, hFT-Transformer and Aria-AMT (piano transcription), the “Cluster and Separate” graph network (left/right hands), Beat This! (beat &amp; meter), Whisper large-v2 + stable-ts (lyrics), CREPE (vocal melody) and Verovio (engraving). Notes are played with the Salamander Grand Piano by Alexander Holm (CC BY 3.0).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="confirm-modal" hidden>
+    <div class="modal-card">
+      <div class="modal-body"><b id="confirm-title"></b><p id="confirm-text"></p></div>
+      <div class="modal-actions"><button class="btn ghost" id="confirm-no">Cancel</button><button class="btn primary danger" id="confirm-yes">Remove</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================== icons ============================== -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M7 5v14" /><path d="M18 5.5v13l-9-6.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M17 5v14" /><path d="M6 5.5v13l9-6.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-lyrics" viewBox="0 0 24 24"><path d="M4 6h16M4 11h11M4 16h8"/><path d="M17 20v-6l3-1"/><circle cx="15.5" cy="20" r="1.6"/></symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="i-score" viewBox="0 0 24 24"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><circle cx="9" cy="14" r="1.8" fill="currentColor"/><path d="M10.8 14V6.5"/></symbol>
+    <symbol id="i-midi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10"/></symbol>
+    <symbol id="i-stems" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="1.5" fill="currentColor"/><circle cx="15" cy="12" r="1.5" fill="currentColor"/><circle cx="11" cy="17" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l9.5 16.5h-19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7M19 11a7 7 0 0 1-1.2 3.9M5 11a7 7 0 0 0 11 5.7M12 18v3M3 3l18 18"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M13 4v16M18 4v16"/><path d="M6.5 4v8h3V4M11.5 4v8h3V4M16.5 4v8h3V4" fill="currentColor"/></symbol>
+    <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
+  </defs>
+</svg>
+<script src="/static/app.js"></script>
+</body>
+</html>

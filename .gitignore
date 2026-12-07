@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Build output and downloaded build inputs (see docs/BUILDING.md)
+build/stage/
+build/out/
+build/cache/
+build/launcher/*.exe
+build/launcher/*.res
+build/launcher/*.o
+
+# Created when running from source (see docs/BUILDING.md)
+/engine/
+/models/
+
+# Development data lives outside the repository (see docs/TESTING.md)
+testdata/
+bench_cache/
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,65 @@
+"""Browser test for the Keyscribe UI; start tests/ui/harness.py first (see docs/TESTING.md)."""
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from devpaths import DEV, REPO, TMP  # noqa: E402,F401
+SHOTS = TMP / "ui"; SHOTS.mkdir(exist_ok=True)  # screenshots for a human look
+import json, time
+from playwright.sync_api import sync_playwright
+info = json.load(open(f'{TMP}/ks_ui_info.json'))
+errors = []
+def ev(pg, js): return pg.evaluate(js)
+with sync_playwright() as p:
+    b = p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
+    pg = b.new_page(viewport={'width': 1400, 'height': 900})
+    pg.on('pageerror', lambda e: errors.append(f'pageerror: {e}'))
+    pg.on('console', lambda m: errors.append(f'console.{m.type}: {m.text}') if m.type == 'error' else None)
+    pg.goto(info['url']); pg.wait_for_selector('.lib-item', timeout=20000)
+    pg.click(f".lib-item[data-id='{info['ids']['maple']}']")
+    pg.wait_for_selector('#pages .page svg g.measure', timeout=20000); time.sleep(1.0)
+    times = ev(pg, "window.__ks.S.times")
+    print('bars:', len(times), 'player visible:', pg.is_visible('#player'), 'dur:', pg.inner_text('#play-dur'))
+    pg.screenshot(path=f'{SHOTS}/p1_player.png')
+    # 1) click empty space near the top of bar 5 (no ink there)
+    r = ev(pg, "(() => { const b = window.__ks.S.measures[4].getBoundingClientRect(); return {x: b.left + b.width * 0.5, y: b.top + 3, h: b.height}; })()")
+    hit = ev(pg, f"(() => {{ const el = document.elementFromPoint({r['x']}, {r['y']}); return el ? el.tagName + '.' + (el.getAttribute('class')||'') : null; }})()")
+    pg.mouse.move(r['x'], r['y']); time.sleep(0.4)
+    hover = ev(pg, "document.querySelectorAll('rect.measure-hover').length")
+    pg.mouse.click(r['x'], r['y']); time.sleep(1.5)
+    st = ev(pg, "({t: document.querySelector('audio') ? 0 : 0, paused: null})")
+    paused = ev(pg, "(() => { const a = [...document.querySelectorAll('*')]; return null; })()")
+    hl = ev(pg, "window.__ks.S.hlIndex")
+    pos = pg.inner_text('#play-pos')
+    print(f'clicked bar 5 on element {hit} (hover shown: {hover}) -> highlight {hl}, position {pos}, bar 5 starts at {times[4]:.2f}s, icon:', ev(pg, "document.querySelector('#btn-play').getAttribute('aria-label')"))
+    pg.screenshot(path=f'{SHOTS}/p2_clicked_bar.png')
+    # 2) pause, next/prev
+    pg.keyboard.press('Space'); time.sleep(0.3)
+    pg.click('#btn-next-bar'); time.sleep(0.3); a = ev(pg, "window.__ks.S.hlIndex")
+    pg.click('#btn-prev-bar'); time.sleep(0.3); b2 = ev(pg, "window.__ks.S.hlIndex")
+    pg.keyboard.press('ArrowRight'); pg.keyboard.press('ArrowRight'); time.sleep(0.3); c = ev(pg, "window.__ks.S.hlIndex")
+    pg.keyboard.press('Home'); time.sleep(0.3); d = pg.inner_text('#play-pos')
+    print('paused next->', a, 'prev->', b2, '→→', c, 'Home ->', d, 'state:', ev(pg, "document.querySelector('#btn-play').getAttribute('aria-label')"))
+    # 3) scrub to ~60%
+    sr = ev(pg, "(() => { const b = document.querySelector('#scrub').getBoundingClientRect(); return {x: b.left, y: b.top + b.height/2, w: b.width}; })()")
+    pg.mouse.move(sr['x'] + sr['w'] * 0.3, sr['y']); pg.mouse.down(); pg.mouse.move(sr['x'] + sr['w'] * 0.6, sr['y'], steps=6)
+    tip = pg.inner_text('#scrub-tip'); pg.screenshot(path=f'{SHOTS}/p3_scrub.png'); pg.mouse.up(); time.sleep(0.4)
+    print('scrub tip:', tip, '| pos after:', pg.inner_text('#play-pos'), '/', pg.inner_text('#play-dur'), 'bar', ev(pg, "window.__ks.S.hlIndex"))
+    # 4) notes source keeps position
+    before = pg.inner_text('#play-pos')
+    pg.click('#play-source button[data-src=notes]')
+    pg.wait_for_function("!document.querySelector('#player').classList.contains('loading')", timeout=30000)
+    time.sleep(0.5)
+    print('notes source: on =', pg.inner_text('#play-source button.on'), '| pos before', before, 'after', pg.inner_text('#play-pos'))
+    pg.click('#btn-play'); time.sleep(2.0)
+    print('notes playing, pos', pg.inner_text('#play-pos'), 'label', ev(pg, "document.querySelector('#btn-play').getAttribute('aria-label')"))
+    # 5) speed
+    pg.click('#btn-speed'); time.sleep(0.2)
+    print('speed button:', pg.inner_text('#btn-speed'))
+    pg.click('#play-source button[data-src=mix]'); time.sleep(1.5)
+    print('back to song, still playing:', ev(pg, "document.querySelector('#btn-play').getAttribute('aria-label')"), 'speed', pg.inner_text('#btn-speed'))
+    pg.screenshot(path=f'{SHOTS}/p4_notes_speed.png')
+    pg.click('#btn-play'); time.sleep(0.3)
+    ev(pg, "window.__ks.S.measures[7].dispatchEvent(new MouseEvent('click', {bubbles: true}))"); time.sleep(0.5)
+    print('synthetic click on bar 8 ->', ev(pg, "window.__ks.S.hlIndex"), pg.inner_text('#play-pos'), 'bar 8 at', round(times[7], 2))
+    pg.click('#btn-play')
+    b.close()
+print('\n'.join(errors) or 'no console errors')

@@ -1,0 +1,5 @@
+pywebview==6.2.1
+proxy_tools
+bottle
+pythonnet==3.2.1
+clr_loader
