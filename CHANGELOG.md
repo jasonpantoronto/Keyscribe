@@ -2,6 +2,31 @@
 
 All notable changes to Keyscribe are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **Edit the sheet.** Press **Edit** (or <kbd>E</kbd>) above the sheet and correct anything the transcription got wrong, with the mouse or the keyboard:
+  - **Notes and rests.** Drag notes up, down or sideways (across to the other staff to change hands). Click to add notes in a chosen length, add to a chord, enter rests, dots and triplets, and type pitches with <kbd>A</kbd>–<kbd>G</kbd>.
+  - **Everything else on a piano sheet.** Accidentals, ties, slurs, articulations (staccato, accent, tenuto, marcato, fermata), ornaments, grace notes, arpeggios, fingerings, dynamics, crescendo and diminuendo hairpins, pedal marks, octave lines, chord symbols, lyrics, tempo and expression texts, rehearsal marks, key, time and clef changes, repeat bar lines, first and second endings, and line or page breaks.
+  - **Whole bars.** Select bars, copy and paste them over other bars, clear them.
+  - **Two voices per staff**, a second voice for inner lines.
+  - **Undo and redo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>), and **Revert to the transcription** in the Adjust panel.
+  - The Notes player, the PDF, MusicXML and MIDI exports all follow your edits. Settings that only change the look (key, transpose, time signature, tempo, layout) keep them; settings that rebuild the rhythm from the recording ask first.
+- **Even out repeated bars** (Adjust panel, on by default). Songs repeat; a transcriber hears every repeat separately and makes different small mistakes each time. Keyscribe now finds bars that are copies of each other and makes them agree: a note most of the repeats have is put back where the audio shows that key being struck, a stray note only one repeat has is dropped where the audio does not, timing slips move onto the beat, and every repeat gets the same split between the hands. A variation that comes back in several bars is left alone. On the voice + piano benchmark, truly identical bars came out identical 96% of the time (89% before); with the scattered mistakes users describe, bars exactly right rose from 17% to 61%.
+- **Recover muffled notes** (Adjust panel, experimental, for songs with a singer and a piano). Compares the separated piano with a transcription of the original recording, using the sung melody to tell the singer from the piano, and puts back piano notes the vocal removal muffled. Off by default, because on our test songs the separation lost no notes for it to recover: see [ACCURACY.md](docs/ACCURACY.md#voice-and-piano).
+- **A voice + piano benchmark** of Lieder and pop accompaniments with a sung voice, in plain mixes and mixes like released songs ([ACCURACY.md](docs/ACCURACY.md#voice-and-piano)).
+
+### Improved
+- **Tuned for a singer with a piano.**
+  - The six-stem piano isolation only runs when the piano has to be pulled out of a band. With a singer and a piano, the accompaniment already is the piano.
+  - The hand-separation network is now trained on every composer of the OpenScore Lieder corpus: on the test pieces, 95.5% of notes land on the right staff (94.8% before).
+- **Note lengths under the sustain pedal (High and Maximum).** hFT-Transformer ends a note where the pedal is released, not where the key is let go, so pedalled accompaniments came out with notes far too long. Note ends now come from Transkun while the pedal is down: on the voice + piano benchmark, correct note lengths rose from 14% to 56%.
+
+### Fixed
+- Changes made in the app while a song was being analysed could be lost, and a moment of disk contention could reset a sheet's settings. The app and the analysis now share their files safely, and a sheet deleted while it was being analysed no longer comes back empty.
+- Re-analysing a song while it was playing could fail on Windows, because the player kept the audio file open.
+- **Open** after an export only opens the exported file or folder, never a program.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
@@ -52,4 +77,5 @@ All notable changes to Keyscribe are listed here. Versions follow [Semantic Vers
 - **Library** of saved sheets, light and dark themes, and Song/Piano playback.
 - **Windows installer.** You choose the install folder, and the AI engine downloads once, with GPU detection (CUDA 12.8 / 12.6) and a CPU fallback.
 
+[1.3.0]: https://github.com/jasonpantoronto/Keyscribe/releases/tag/v1.3.0
 [1.2.0]: https://github.com/jasonpantoronto/Keyscribe/releases/tag/v1.2.0

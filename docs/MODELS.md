@@ -38,7 +38,7 @@ The **Notes** player uses a reduced Salamander Grand Piano by Alexander Holm (CC
 - **RoFormer models.** BS-RoFormer, Mel-Band RoFormer, hFT-Transformer, Aria-AMT and the staff GNN have small inference-only implementations in `app/keyscribe/ml/`. Training code and its dependencies are not shipped.
 - **Staff GNN.**
   - The staff GNN is re-implemented twice: once in PyTorch, for fine-tuning, and once in NumPy, for the app. The two agree to within 1e-5.
-  - The original checkpoint was fine-tuned with [`tests/finetune_staff_gnn.py`](../tests/finetune_staff_gnn.py). The training data were the DCML Romantic Piano Corpus (CC BY-NC-SA 4.0) and the training composers of the OpenScore Lieder Corpus (CC0).
+  - The original checkpoint was fine-tuned with [`tests/finetune_staff_gnn.py`](../tests/finetune_staff_gnn.py). The training data were the DCML Romantic Piano Corpus (CC BY-NC-SA 4.0) and the OpenScore Lieder Corpus (CC0). The number of epochs is chosen on a held-out run that leaves 12 Lieder composers out; the shipped weights (since 1.3) are then trained on every composer.
   - Held-out composers were kept apart for evaluation. See [ACCURACY.md](ACCURACY.md).
 - **Checkpoints not run during development.** The BS-RoFormer SW and Aria-AMT checkpoints could not be downloaded in the development environment.
   - Their loaders were checked against the published model configurations and parameter counts, and run with random weights.

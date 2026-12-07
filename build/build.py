@@ -32,7 +32,7 @@ LOCAL_WHEELS = CACHE / "wheels" / "local"
 SDIST_ONLY = ["openai-whisper==20250625", "stable-ts==2.19.1", "proxy_tools==0.1.0"]
 MSVC_RUNTIME = "msvc-runtime==14.51.36231"
 PIP = os.environ.get("KEYSCRIBE_PIP_PYTHON", sys.executable)  # any Python 3.12 that has pip
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 PRUNE_RUNTIME = [
     "Lib/test", "Lib/idlelib", "Lib/turtledemo", "Lib/tkinter", "Lib/lib2to3", "Lib/ensurepip/_bundled",
