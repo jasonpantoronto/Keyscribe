@@ -12,7 +12,7 @@ flowchart TB
     S --> J[Job queue]
     J -->|spawns| W[Worker process<br/>python -m keyscribe.worker]
     W -->|JSON lines: progress, warnings, result| J
-    W --> P[(Project folder<br/>%LOCALAPPDATA%\Keyscribe\library\…)]
+    W --> P[(Project folders<br/>library in AppData)]
     S --> P
 ```
 
