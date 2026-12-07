@@ -1,7 +1,7 @@
 """Play the sheet: render the transcribed piano notes with a sampled grand piano.
 
-The notes come from the engraved score (so they include quantisation, transposition and the
-pedal marks shown on the sheet) and are placed on the recording's own beat grid, so the rendered
+The notes come from the score doc (so they include quantisation, transposition, the user's edits
+and the pedal marks shown on the sheet) and are placed on the recording's own beat grid, so the rendered
 audio lines up with the original song: the bar highlight, seeking and switching between
 "Song" and "Notes" all keep their place.
 
@@ -16,6 +16,8 @@ import threading
 from pathlib import Path
 
 import numpy as np
+
+from .score import performed_notes, performed_pedals
 
 log = logging.getLogger("keyscribe.synth")
 
@@ -58,52 +60,6 @@ class PianoSamples:
         centers = (30, 60, 88, 114)
         gain = float(np.clip((velocity / centers[layer_i]) ** 0.6, 0.55, 1.35))
         return root_i, layer_i, gain
-
-
-def _ql_to_time(timing: dict):
-    bq = float(timing.get("beat_ql") or 1.0)
-    bt = np.asarray(timing.get("beat_times") or [], dtype=float)
-    if len(bt) < 2:  # older projects: fall back to measure starts
-        mq = np.asarray(timing.get("measure_ql") or [0.0], dtype=float)
-        mt = np.asarray(timing.get("measure_times") or [0.0], dtype=float)
-        if len(mq) < 2:
-            spb = 60.0 / float(timing.get("quarter_bpm") or 100.0)
-            return lambda q: np.asarray(q, dtype=float) * spb + (mt[0] if len(mt) else 0.0)
-        qs, ts = mq, mt
-    else:
-        qs, ts = np.arange(len(bt)) * bq, bt
-
-    def f(q):
-        q = np.asarray(q, dtype=float)
-        t = np.interp(q, qs, ts)
-        lo, hi = q < qs[0], q > qs[-1]
-        t = np.where(lo, ts[0] + (q - qs[0]) * (ts[1] - ts[0]) / (qs[1] - qs[0]), t)
-        t = np.where(hi, ts[-1] + (q - qs[-1]) * (ts[-1] - ts[-2]) / (qs[-1] - qs[-2]), t)
-        return t
-    return f
-
-
-def sheet_notes(spec: dict, timing: dict) -> tuple[list[tuple[float, float, int, int]], list[tuple[float, float]]]:
-    """Piano notes of the sheet as (start s, end s, pitch, velocity) plus pedal intervals (s)."""
-    to_t = _ql_to_time(timing)
-    out = []
-    for staff, events in (spec.get("staves") or {}).items():
-        if staff == "vocal":
-            continue
-        for ev in events:
-            on, off, pitches, vel = float(ev[0]), float(ev[1]), ev[2], int(ev[3] or 70)
-            if off <= on:
-                continue
-            a, b = to_t([on, off])
-            for p in pitches:
-                out.append((float(a), float(b), int(p), max(1, min(127, vel))))
-    pedals = []
-    for a, b in spec.get("pedals") or []:
-        ta, tb = to_t([float(a), float(b)])
-        if tb > ta:
-            pedals.append((float(ta), float(tb)))
-    out.sort()
-    return out, sorted(pedals)
 
 
 def render(notes, pedals, duration: float, samples: PianoSamples | None = None) -> np.ndarray:
@@ -164,13 +120,12 @@ def render_project(pdir: Path) -> Path:
     score = pdir / "score"
     out = score / "notes.flac"
     with _lock:
-        spec_p, timing_p = score / "spec.json", score / "timing.json"
-        if out.exists() and out.stat().st_mtime >= max(spec_p.stat().st_mtime, timing_p.stat().st_mtime):
+        doc_p = score / "doc.json"
+        if out.exists() and out.stat().st_mtime >= doc_p.stat().st_mtime:
             return out
-        spec = json.loads(spec_p.read_text(encoding="utf-8"))
-        timing = json.loads(timing_p.read_text(encoding="utf-8"))
+        doc = json.loads(doc_p.read_text(encoding="utf-8"))
         proj = json.loads((pdir / "project.json").read_text(encoding="utf-8"))
-        notes, pedals = sheet_notes(spec, timing)
+        notes, pedals = performed_notes(doc), performed_pedals(doc)
         audio = render(notes, pedals, float(proj.get("duration") or 0))
         tmp = out.with_name("notes.tmp.flac")
         sf.write(tmp, audio, SR, subtype="PCM_16")

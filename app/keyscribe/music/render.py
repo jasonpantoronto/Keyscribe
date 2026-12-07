@@ -49,6 +49,7 @@ def _toolkit(paper: str = "letter", scale: int = 40):
         "svgViewBox": True,
         "svgHtml5": False,
         "svgRemoveXlink": True,
+        "svgAdditionalAttribute": ["staff@n", "layer@n"],  # data-n: which staff / voice (for the editor)
         "xmlIdSeed": 1,
     })
     return tk
@@ -90,26 +91,72 @@ def _page_head(header: dict) -> str:
     return "".join(parts)
 
 
-def render_svgs(musicxml: str, paper: str = "letter", header: dict | None = None) -> list[str]:
-    """Render every page to an SVG string."""
-    tk = _toolkit(paper)
+MAPPED = {"harm", "dynam", "dir", "reh", "octave", "pedal", "tempo"}
+NOTE_ATTACHED = {"fing": "fing", "trill": "orn", "mordent": "orn", "turn": "orn", "arpeg": "arp"}
+
+
+def id_map(mei: str, emitted) -> dict:
+    """Verovio id -> doc id for the elements Verovio renames (chord symbols, dynamics, texts, pedal
+    marks, ottavas, the tempo mark; fingerings, ornaments and arpeggios point at their note)."""
+    import xml.etree.ElementTree as ET
+
+    if emitted is None:
+        return {}
+    try:
+        root = ET.fromstring(mei)
+    except ET.ParseError:
+        return {}
+    xid = "{http://www.w3.org/XML/1998/namespace}id"
+    out = {}
+    mi = -1
+    for el in root.iter():
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag == "measure":
+            mi += 1
+            queue = {}
+            for cls, eid in emitted.by_measure.get(mi, []):
+                queue.setdefault(cls, []).append(eid)
+            for child in el:
+                ctag = child.tag.rsplit("}", 1)[-1]
+                vid = child.get(xid)
+                if not vid:
+                    continue
+                if ctag in MAPPED and queue.get(ctag):
+                    out[vid] = queue[ctag].pop(0)
+                elif ctag in NOTE_ATTACHED:
+                    start = (child.get("startid") or child.get("plist") or "").split()[0:1]
+                    if start:
+                        note = start[0].lstrip("#").split("~")[0]
+                        out[vid] = f"{note}:{NOTE_ATTACHED[ctag]}"
+    return out
+
+
+def render_svgs(musicxml: str, paper: str = "letter", header: dict | None = None, emitted=None) -> list[str]:
+    """Render every page to an SVG string. With ``emitted`` (from the MusicXML writer) the
+    elements Verovio renames get their doc ids back, so the editor can select them."""
+    tk = _toolkit(paper)  # automatic line breaks also honour the system / page breaks in the score
     if not tk.loadData(musicxml):
         raise RuntimeError("The engraver could not read the generated score.")
+    mei = tk.getMEI() if (header or emitted is not None) else ""
     if header:
-        mei = tk.getMEI()
         m = re.search(r"<scoreDef[^>]*>", mei)
         if m and "<pgHead" not in mei:
-            mei = mei[: m.end()] + _page_head(header) + mei[m.end():]
+            mei2 = mei[: m.end()] + _page_head(header) + mei[m.end():]
             tk = _toolkit(paper)
             # a different id seed: ids generated for the header must not repeat ids in the score
             tk.setOptions({"xmlIdSeed": 7919})
-            if not tk.loadData(mei):
+            if tk.loadData(mei2):
+                mei = mei2
+            else:
                 tk = _toolkit(paper)
                 tk.loadData(musicxml)
+    mapping = id_map(mei, emitted) if emitted is not None and mei else {}
     pages = tk.getPageCount()
     out = []
     for i in range(1, pages + 1):
         svg = tk.renderToSVG(i)
+        if mapping:
+            svg = re.sub(r'\bid="([^"]+)"', lambda m: f'id="{mapping.get(m.group(1), m.group(1))}"', svg)
         out.append(_clean_svg(svg).replace("KSPAGENUM", str(i)))
     return out
 

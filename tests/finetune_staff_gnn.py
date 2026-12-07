@@ -5,7 +5,8 @@ training only the staff prediction on: the DCML Romantic Piano Corpus (all 287 m
 the OpenScore Lieder accompaniments of composers NOT in the test set. Test: the remaining Lieder
 composers (never seen in training) and Keyscribe's own test pieces.
 
-    python tests/finetune_staff_gnn.py  ->  writes app/models/staff_gnn.safetensors
+    python tests/finetune_staff_gnn.py --dry        held-out run: accuracy per epoch on unseen composers
+    python tests/finetune_staff_gnn.py --all --epochs=N  ->  writes app/models/staff_gnn.safetensors
 """
 from devpaths import DEV, REPO  # noqa: E402,F401  (development data location)
 import json
@@ -67,11 +68,16 @@ def accuracy(model, data):
 
 
 def main():
+    """--all: the shipped model. First the held-out run picks the number of epochs (the test
+    composers are never seen); then the same recipe is trained on every composer, since song
+    accompaniments are what Keyscribe is for and more of them only helps."""
+    use_all = '--all' in sys.argv
+    epochs = next((int(a.split('=')[1]) for a in sys.argv if a.startswith('--epochs=')), 4)
     torch.manual_seed(0)
     random.seed(0)
     lieder = json.load(open(bh.LIEDER))
     train_keys = sorted(bh.CORPUS.glob('*/notes/*.notes.tsv')) + \
-        ['lieder:' + k for k in sorted(lieder) if k.split('/')[0] not in TEST_COMPOSERS]
+        ['lieder:' + k for k in sorted(lieder) if use_all or k.split('/')[0] not in TEST_COMPOSERS]
     test_keys = ['lieder:' + k for k in sorted(lieder) if k.split('/')[0] in TEST_COMPOSERS]
     own_keys = list(json.load(open(bh.GT / 'meta.json')).keys())
     t0 = time.time()
@@ -87,7 +93,7 @@ def main():
     loss_fn = torch.nn.CrossEntropyLoss()
     best = (base_test + base_own) / 2
     best_state = {k: v.clone() for k, v in model.state_dict().items()}
-    for epoch in range(4):
+    for epoch in range(epochs):
         model.train()
         random.shuffle(train)
         t0, tot = time.time(), 0.0
@@ -102,14 +108,19 @@ def main():
         acc_t, acc_o = accuracy(model, test), accuracy(model, own)
         print(f'epoch {epoch + 1}: loss {tot / len(train):.4f}  Lieder-test {acc_t*100:.2f}  own {acc_o*100:.2f}  '
               f'({time.time() - t0:.0f}s)', flush=True)
-        if (acc_t + acc_o) / 2 > best:
+        if use_all:   # the test composers are in training now: keep the planned last epoch
+            best_state = {k: v.clone() for k, v in model.state_dict().items()}
+        elif (acc_t + acc_o) / 2 > best:
             best = (acc_t + acc_o) / 2
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
     from safetensors.torch import save_file
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
+    if '--dry' in sys.argv:
+        return
+    what = 'all composers' if use_all else 'train composers'
     save_file({k: v.contiguous() for k, v in best_state.items()}, str(OUT),
-              metadata={'source': 'piano_svsep (MIT) staff head, fine-tuned on DCML RPC + OpenScore Lieder (train composers)'})
+              metadata={'source': f'piano_svsep (MIT) staff head, fine-tuned on DCML RPC + OpenScore Lieder ({what})'})
     print('saved', OUT, f'{OUT.stat().st_size / 1e6:.1f} MB')
 
 

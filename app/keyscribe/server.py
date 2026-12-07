@@ -1,6 +1,7 @@
 """Local HTTP backend for the UI (bound to 127.0.0.1, protected by a random token)."""
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import mimetypes
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from . import __version__, engine, library, paths, quality, settings
 from .audio_io import AUDIO_EXTENSIONS, AudioError, probe
-from .engrave import engrave_project, read_json
+from .engrave import engrave_project, is_edited, read_json
 from .jobs import Job, JobManager
 
 log = logging.getLogger("keyscribe.server")
@@ -41,9 +42,12 @@ class App:
         self.jobs = JobManager()
         self.engrave_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="engrave")
         self.engrave_lock = threading.Lock()
+        self.edit_lock = threading.RLock()
         self.native = None          # set by gui.py (pywebview bridge)
         self._gpu = None
         self.events: list[dict] = []  # toasts for the UI (e.g. files opened from Explorer)
+        self._events_lock = threading.Lock()
+        self.history: dict[str, dict] = {}  # per project: undo / redo stacks of score docs
         library.recover_interrupted()
 
     # -- state ------------------------------------------------------------------------
@@ -71,8 +75,13 @@ class App:
             "events": self.pop_events(),
         }
 
+    def add_event(self, event: dict) -> None:
+        with self._events_lock:
+            self.events.append(event)
+
     def pop_events(self):
-        ev, self.events = self.events, []
+        with self._events_lock:
+            ev, self.events = self.events, []
         return ev
 
     @staticmethod
@@ -96,9 +105,13 @@ class App:
         proj["pages"] = len(pages)
         proj["timing"] = read_json(pdir / "score" / "timing.json", {})
         proj["audio"] = [n for n in ("mix", "piano", "accompaniment", "vocals") if (pdir / "audio" / f"{n}.flac").exists()]
-        if (pdir / "score" / "spec.json").exists() and (pdir / "score" / "timing.json").exists():
+        if (pdir / "score" / "doc.json").exists() and (pdir / "score" / "timing.json").exists():
             proj["audio"].append("notes")
         proj["busy"] = self.jobs.busy_project(pid)
+        h = self.history.get(pid) or {}
+        proj["edited"] = is_edited(pdir, proj)
+        proj["can_undo"] = bool(h.get("undo"))
+        proj["can_redo"] = bool(h.get("redo"))
         return proj
 
     # -- actions ----------------------------------------------------------------------
@@ -140,14 +153,20 @@ class App:
             created.append(proj["id"])
         return {"created": created, "errors": errors}
 
+    REBUILD_OVERRIDES = ("bar_offset", "tempo_scale")
+    REBUILD_OPTIONS = ("detail", "consistency", "mix_check")
+
     def update_project(self, pid: str, body: dict) -> dict:
         proj = library.get_project(pid)
         if not proj:
             raise KeyError("This sheet no longer exists.")
+        pdir = library.project_dir(pid)
+        edited = is_edited(pdir, proj)
         fields = {}
         if "options" in body and isinstance(body["options"], dict):
             allowed = set(library.DEFAULT_OPTIONS)
             fields["options"] = {k: v for k, v in body["options"].items() if k in allowed}
+        new_ov = None
         if "overrides" in body and isinstance(body["overrides"], dict):
             ov = dict(proj.get("overrides") or {})
             for k, v in body["overrides"].items():
@@ -158,26 +177,167 @@ class App:
                     ov.pop(k, None)
                 else:
                     ov[k] = v
-            fields["overrides"] = ov
-        if fields:
-            if "overrides" in fields:
-                proj = library.get_project(pid)
-                proj["overrides"] = fields.pop("overrides")
-                from .engrave import write_json
+            new_ov = ov
+        # changes that rebuild the rhythm from the recording would throw the user's edits away
+        if edited and not body.get("discard_edits"):
+            old_ov = proj.get("overrides") or {}
+            rebuild = [k for k in self.REBUILD_OVERRIDES if new_ov is not None and new_ov.get(k) != old_ov.get(k)]
+            rebuild += [k for k in self.REBUILD_OPTIONS if k in fields.get("options", {})
+                        and fields["options"][k] != (proj.get("options") or {}).get(k, library.DEFAULT_OPTIONS.get(k))]
+            if rebuild or body.get("reprocess"):
+                return {"needs_confirm": "discard_edits", "fields": rebuild}
+        if edited and body.get("discard_edits"):
+            self._push_history(pid, pdir)
+            library.update_project(pid, edited=False)
+            edited = False
+        doc_ops = []
+        if edited and new_ov is not None:
+            old_ov = proj.get("overrides") or {}
+            delta = int(new_ov.get("transpose") or 0) - int(old_ov.get("transpose") or 0)
+            if delta:
+                doc_ops.append({"op": "transpose", "semis": delta})
+            if new_ov.get("key") != old_ov.get("key") and new_ov.get("key"):
+                from .music.theory import key_from_name
 
-                write_json(library.project_dir(pid) / "project.json", proj)
-            if fields:
-                library.update_project(pid, **fields)
+                k = key_from_name(new_ov["key"])
+                doc_ops.append({"op": "key", "fifths": k.fifths, "mode": k.mode})
+            if new_ov.get("time_signature") != old_ov.get("time_signature") and new_ov.get("time_signature"):
+                num, den = (int(x) for x in str(new_ov["time_signature"]).split("/"))
+                doc_ops.append({"op": "time", "num": num, "den": den})
+            if new_ov.get("bpm") != old_ov.get("bpm"):
+                doc = read_json(pdir / "score" / "doc.json", {})
+                bpm = new_ov.get("bpm") or (doc.get("tempo") or {}).get("auto_bpm")
+                if bpm:
+                    doc_ops.append({"op": "tempo", "bpm": float(bpm)})
+        if new_ov is not None:
+            fields["overrides"] = new_ov
+        if fields:
+            library.update_project(pid, _replace=("overrides",), **fields)
         if body.get("reprocess"):
             if self.jobs.busy_project(pid):
                 return {"queued": True}
+            library.update_project(pid, edited=False)
             self.ensure_models(((library.get_project(pid) or {}).get("options") or {}).get("quality"))
             self.jobs.submit(Job("process", pid, "full"))
             return {"queued": True}
         proj = library.get_project(pid)
         if proj.get("status") == "ready" and not self.jobs.busy_project(pid):
+            if doc_ops:
+                return self.edit(pid, doc_ops, record=True)
             return {"summary": self.engrave(pid)}
         return {"saved": True}
+
+    # -- the sheet editor ----------------------------------------------------------------
+    MAX_UNDO = 100
+
+    def _push_history(self, pid: str, pdir: Path) -> None:
+        with self.edit_lock:
+            doc = read_json(pdir / "score" / "doc.json")
+            if doc is None:
+                return
+            proj = library.get_project(pid) or {}
+            self._record(pid, doc, bool(proj.get("edited")))
+
+    def _record(self, pid: str, doc: dict, edited: bool) -> None:
+        h = self.history.setdefault(pid, {"undo": [], "redo": []})
+        h["undo"].append((doc, edited))
+        del h["undo"][:-self.MAX_UNDO]
+        h["redo"].clear()
+
+    def _save_and_engrave(self, pid: str, pdir: Path, doc: dict, edited: bool, previous: tuple) -> dict:
+        """Write the doc and re-engrave. If engraving fails, the previous doc and edited flag
+        are put back, so the saved sheet and the pages never disagree."""
+        from .engrave import write_json
+
+        write_json(pdir / "score" / "doc.json", doc)
+        library.update_project(pid, edited=edited)
+        try:
+            return self.engrave(pid)
+        except Exception:
+            log.exception("Engraving an edit failed; restoring the previous sheet")
+            prev_doc, prev_edited = previous
+            if prev_doc is not None:
+                write_json(pdir / "score" / "doc.json", prev_doc)
+            library.update_project(pid, edited=prev_edited)
+            try:
+                self.engrave(pid)
+            except Exception:
+                log.exception("Re-engraving the previous sheet failed too")
+            raise RuntimeError("That change could not be engraved, so it was undone.") from None
+
+    def doc(self, pid: str) -> dict:
+        pdir = library.project_dir(pid)
+        doc = read_json(pdir / "score" / "doc.json")
+        if doc is None:
+            raise KeyError("This sheet has not been engraved yet.")
+        return doc
+
+    def edit(self, pid: str, ops: list, record: bool = True) -> dict:
+        """Apply editor operations to the sheet, save and re-engrave it."""
+        from .music import score as S
+
+        if not isinstance(ops, list) or not ops:
+            raise ValueError("Nothing to change.")
+        if len(ops) > 5000:
+            raise ValueError("Too many changes at once.")
+        proj = library.get_project(pid)
+        if not proj:
+            raise KeyError("This sheet no longer exists.")
+        if self.jobs.busy_project(pid):
+            raise RuntimeError("This song is still being processed.")
+        pdir = library.project_dir(pid)
+        with self.edit_lock:
+            doc = read_json(pdir / "score" / "doc.json")
+            if doc is None:
+                raise RuntimeError("The sheet has not been engraved yet.")
+            before = copy.deepcopy(doc)
+            try:
+                result = S.apply_ops(doc, ops)
+            except S.EditError as exc:
+                raise ValueError(str(exc)) from None
+            except (KeyError, TypeError, ZeroDivisionError) as exc:
+                raise ValueError(f"That change couldn't be made ({exc}).") from None
+            was_edited = bool(proj.get("edited"))
+            summary = self._save_and_engrave(pid, pdir, doc, True, (before, was_edited))
+            if record:
+                self._record(pid, before, was_edited)
+        return {**result, "summary": summary, "doc": doc, **self._edit_state(pid)}
+
+    def _edit_state(self, pid: str) -> dict:
+        h = self.history.get(pid) or {}
+        proj = library.get_project(pid) or {}
+        return {"version": proj.get("version", 0), "can_undo": bool(h.get("undo")), "can_redo": bool(h.get("redo")),
+                "edited": is_edited(library.project_dir(pid), proj)}
+
+    def undo(self, pid: str, redo: bool = False) -> dict:
+        h = self.history.get(pid) or {}
+        src, dst = (h.get("redo"), "undo") if redo else (h.get("undo"), "redo")
+        if not src:
+            raise RuntimeError("Nothing to redo." if redo else "Nothing to undo.")
+        if self.jobs.busy_project(pid):
+            raise RuntimeError("This song is still being processed.")
+        pdir = library.project_dir(pid)
+        with self.edit_lock:
+            proj = library.get_project(pid) or {}
+            current = read_json(pdir / "score" / "doc.json")
+            if current is None:
+                raise RuntimeError("The sheet has not been engraved yet.")
+            doc, was_edited = src[-1]
+            summary = self._save_and_engrave(pid, pdir, doc, was_edited, (current, bool(proj.get("edited"))))
+            src.pop()
+            h[dst].append((current, bool(proj.get("edited"))))
+        return {"summary": summary, "doc": self.doc(pid), **self._edit_state(pid)}
+
+    def reset_edits(self, pid: str) -> dict:
+        """Back to the automatic transcription (undoable)."""
+        pdir = library.project_dir(pid)
+        if self.jobs.busy_project(pid):
+            raise RuntimeError("This song is still being processed.")
+        with self.edit_lock:
+            self._push_history(pid, pdir)
+            library.update_project(pid, edited=False)
+            summary = self.engrave(pid)
+        return {"summary": summary, "doc": self.doc(pid), **self._edit_state(pid)}
 
     def engrave(self, pid: str) -> dict:
         with self.engrave_lock:
@@ -208,6 +368,9 @@ class App:
                 raise KeyError("This sheet no longer exists.")
             library.update_project(pid, options={**(proj.get("options") or {}), "quality": preset})
         proj = library.get_project(pid) or {}
+        if proj.get("edited"):
+            self._push_history(pid, library.project_dir(pid))
+            library.update_project(pid, edited=False)
         self.ensure_models((proj.get("options") or {}).get("quality"))
         self.jobs.submit(Job("process", pid, "full"))
         return {"queued": True}
@@ -233,6 +396,7 @@ class App:
                 break
             time.sleep(0.25)
         library.delete_project(pid)
+        self.history.pop(pid, None)
         return {"deleted": True}
 
     def export(self, pid: str, kind: str, dest: str | None = None) -> dict:
@@ -261,7 +425,10 @@ class App:
             shutil.copyfile(pdir / "score" / "score.musicxml", target)
         elif kind == "midi":
             target = Path(dest) if dest else out_dir / f"{base}.mid"
-            write_score_midi(read_json(pdir / "score" / "spec.json"), target)
+            doc = read_json(pdir / "score" / "doc.json")
+            if doc is None:
+                raise RuntimeError("The sheet has not been engraved yet.")
+            write_score_midi(doc, target)
         elif kind == "midi_perf":
             target = Path(dest) if dest else out_dir / f"{base} - performance.mid"
             data = read_json(pdir / "data" / "notes.json", {"notes": [], "pedals": []})
@@ -293,10 +460,15 @@ class App:
                 subprocess.Popen(["explorer", "/select,", str(p)])
         return {"ok": True}
 
+    OPENABLE = {".pdf", ".musicxml", ".mxl", ".xml", ".mid", ".midi", ".wav", ".flac"}
+
     def open_path(self, path: str) -> dict:
+        """Open an exported file or folder with its default app (never a program)."""
         p = Path(path)
         if not p.exists():
             raise RuntimeError("That file no longer exists.")
+        if not p.is_dir() and p.suffix.lower() not in self.OPENABLE:
+            raise ValueError("Keyscribe only opens the files it exported.")
         if os.name == "nt":
             os.startfile(str(p))  # noqa: S606
         return {"ok": True}
@@ -325,6 +497,7 @@ def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
         server_version = "Keyscribe"
         protocol_version = "HTTP/1.1"
+        MAX_RANGE = 4 << 20
 
         def log_message(self, fmt, *args):  # quiet
             log.debug("%s - %s", self.address_string(), fmt % args)
@@ -394,7 +567,20 @@ def make_handler(app: App):
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
+            if code == 206 and end - start + 1 > self.MAX_RANGE:
+                # players accept a shorter answer and ask for the rest; reading the part into
+                # memory first means the file is never held open while the player buffers (on
+                # Windows an open file cannot be replaced by a re-analysis)
+                end = start + self.MAX_RANGE - 1
             length = end - start + 1
+            try:
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    data = f.read(length)
+            except OSError:
+                return self._error(404, "not found")
+            length = len(data)
+            end = start + length - 1
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Accept-Ranges", "bytes")
@@ -406,15 +592,7 @@ def make_handler(app: App):
             if self.command == "HEAD":
                 return
             try:
-                with open(path, "rb") as f:
-                    f.seek(start)
-                    remaining = length
-                    while remaining > 0:
-                        chunk = f.read(min(1 << 16, remaining))
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        remaining -= len(chunk)
+                self.wfile.write(data)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
@@ -444,6 +622,9 @@ def make_handler(app: App):
                 m = re.match(r"^/api/project/([\w-]+)$", path)
                 if m:
                     return self._json(app.project(m.group(1)))
+                m = re.match(r"^/api/project/([\w-]+)/doc$", path)
+                if m:
+                    return self._json(app.doc(m.group(1)))
                 m = re.match(r"^/media/([\w-]+)/page-(\d+)\.svg$", path)
                 if m:
                     pdir = library.project_dir(m.group(1))
@@ -453,7 +634,7 @@ def make_handler(app: App):
                     from .music.synth import render_project
 
                     pdir = library.project_dir(m.group(1))
-                    if not (pdir / "score" / "spec.json").exists():
+                    if not (pdir / "score" / "doc.json").exists():
                         return self._error(404, "not found")
                     return self._file(render_project(pdir), "audio/flac")
                 m = re.match(r"^/media/([\w-]+)/audio/(\w+)\.flac$", path)
@@ -515,6 +696,14 @@ def make_handler(app: App):
                         return self._json(app.delete(pid))
                     if action == "export":
                         return self._json(app.export(pid, body.get("kind", "pdf"), body.get("dest")))
+                    if action == "edit":
+                        return self._json(app.edit(pid, body.get("ops")))
+                    if action == "undo":
+                        return self._json(app.undo(pid))
+                    if action == "redo":
+                        return self._json(app.undo(pid, redo=True))
+                    if action == "reset_edits":
+                        return self._json(app.reset_edits(pid))
                 return self._error(404, "not found")
             except KeyError as exc:
                 return self._error(404, str(exc).strip("'\""))

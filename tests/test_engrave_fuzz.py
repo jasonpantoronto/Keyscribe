@@ -1,6 +1,7 @@
 """Fuzz the engraver with random performances in every meter and validate the MusicXML."""
 from devpaths import DEV, REPO  # noqa: E402,F401  (development data location)
 import random
+import re
 import sys
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -11,6 +12,7 @@ sys.path.insert(0, f"{REPO}/app")
 from keyscribe.engrave import quantize_vocal  # noqa: E402
 from keyscribe.music.arrange import build_spec  # noqa: E402
 from keyscribe.music.grid import build_grid  # noqa: E402
+from keyscribe.music import score as S  # noqa: E402
 from keyscribe.music.musicxml import DIVISIONS, write_musicxml  # noqa: E402
 from keyscribe.music.quantize import quantize_notes  # noqa: E402
 from keyscribe.music.render import _toolkit  # noqa: E402
@@ -63,24 +65,28 @@ def random_performance(rng, meter, bpm, n_bars, triplets, vocals):
         float(beats[-1] + 1)
 
 
-def check_xml(xml: str, spec):
+def check_xml(xml: str, doc):
+    """Structural checks of the MusicXML of a score doc: every voice of every staff fills its
+    measure exactly, note types are valid, ties start and stop."""
     root = ET.fromstring(xml)
-    bar = spec.bar_ql
+    meas = S.measures(doc)
     problems = []
+    if len(set(re.findall(r'<note id="([^"]+)"', xml))) != len(re.findall(r'<note id="', xml)):
+        problems.append("duplicate note ids")
     for part in root.findall("part"):
         open_ties = {}
         for mi, m in enumerate(part.findall("measure")):
-            expected = spec.pickup_ql if (mi == 0 and spec.pickup_ql > 0) else bar
-            # per-voice duration sums
+            expected = meas[mi]["end"] - meas[mi]["start"]
             pos = 0
             sums = {}
-            last = 0
             for el in m:
                 if el.tag == "backup":
                     pos -= int(el.findtext("duration"))
                 elif el.tag == "note":
+                    if el.find("grace") is not None:
+                        continue
                     d = int(el.findtext("duration"))
-                    staff = el.findtext("staff", "1")
+                    staff = (el.findtext("staff", "1"), el.findtext("voice", "1"))
                     if el.find("chord") is None:
                         sums[staff] = sums.get(staff, 0) + d
                         pos += d
@@ -131,10 +137,10 @@ def main(n=60, seed=1):
             q = quantize_notes(notes, grid, detail)
             vev = quantize_vocal(vnotes, grid, detail)
             spec = build_spec(title=f"Fuzz {i}", composer="test", grid=grid, key=key, piano=q, pedals=pedals,
-                              vocal_events=vev or None, detail=detail,
-                              layout="piano" if rng.random() < 0.2 else "vocal_piano")
-            xml = write_musicxml(spec)
-            problems = check_xml(xml, spec)
+                              vocal_events=vev or None, detail=detail)
+            doc = S.from_spec(spec, [])
+            xml = write_musicxml(doc, layout="piano" if rng.random() < 0.2 else "vocal_piano")
+            problems = check_xml(xml, doc)
             # Verovio must accept it without warnings
             r, w = os.pipe()
             saved = os.dup(2)

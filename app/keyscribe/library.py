@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from . import paths
-from .engrave import read_json, write_json
+from .store import read_json, update_json, write_json
 
 ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 
@@ -18,6 +18,8 @@ DEFAULT_OPTIONS = {
     "chords": True,
     "pedal": True,
     "dynamics": True,
+    "consistency": True,       # make repeated bars agree (music/consistency.py)
+    "mix_check": False,        # recover notes the vocal removal muffled (ml/fusion.py)
     "vocals": True,
     "quality": "auto",         # auto | fast | high | max
     "paper": "letter",
@@ -84,17 +86,18 @@ def get_project(pid: str) -> dict | None:
     return read_json(p) if p.exists() else None
 
 
-def update_project(pid: str, **fields) -> dict:
-    p = project_dir(pid) / "project.json"
-    proj = read_json(p, {})
-    for k, v in fields.items():
-        if isinstance(v, dict) and isinstance(proj.get(k), dict):
-            proj[k] = {**proj[k], **v}
-        else:
-            proj[k] = v
-    proj["updated"] = _now()
-    write_json(p, proj)
-    return proj
+def update_project(pid: str, _replace: tuple = (), **fields) -> dict | None:
+    """Change some fields of a project. Dict fields are merged unless named in ``_replace``.
+    Returns the updated project, or None if it no longer exists."""
+    def change(proj):
+        for k, v in fields.items():
+            if isinstance(v, dict) and isinstance(proj.get(k), dict) and k not in _replace:
+                proj[k] = {**proj[k], **v}
+            else:
+                proj[k] = v
+        proj["updated"] = _now()
+
+    return update_json(project_dir(pid) / "project.json", change)
 
 
 def list_projects() -> list[dict]:

@@ -311,7 +311,6 @@ class JobManager:
 
     def _overall(self, job: Job) -> float:
         if job.kind == "setup":
-            stages = ["torch", "torch_install"] + [f"model:{m}" for m in ("vocals", "stems", "beats", "lyrics")]
             weights = {"repair": 0.02, "torch": 0.40, "torch_install": 0.08, "model:vocals": 0.08,
                        "model:stems": 0.01, "model:beats": 0.01, "model:lyrics": 0.40, "model:beats1": 0.01,
                        "model:beats2": 0.01, "model:piano_hft": 0.01, "model:stems_sw": 0.08, "verify": 0.02}

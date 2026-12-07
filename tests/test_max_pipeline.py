@@ -130,11 +130,20 @@ expect('aria' not in notes.get('models', []) and any('Aria-AMT' in w for w in wa
        'random-weight Aria-AMT is caught by the agreement guard')
 stages = [e['stage'] for e in rep.events if e['type'] == 'stage']
 expect(stages[:4] == ['prepare', 'vocals', 'piano', 'transcribe'] and stages[-1] == 'engrave', f'stages {stages}')
-expect(any('six-stem' in w for w in warn) and 'Piano isolation: HT-Demucs' in q.get('models', []),
-       'random-weight six-stem model is caught by its sanity check; HT-Demucs isolates the piano')
-spec = read_json(pdir / 'score' / 'spec.json', {})
-rh = [p_ for e in spec['staves']['rh'] for p_ in e[2]]
-lh = [p_ for e in spec['staves']['lh'] for p_ in e[2]]
+src_used = (a.get('piano_source') or {}).get('source')
+if src_used == 'accompaniment':
+    # a singer with a piano: the six-stem model is not needed (and not run)
+    expect(not any('six-stem' in w for w in warn) and 'Piano isolation: HT-Demucs' in q.get('models', []),
+           'voice + piano: the six-stem separation is skipped; the accompaniment is transcribed directly')
+    expect((pdir / 'data' / 'notes_mix.json').exists() and a.get('mix_check'),
+           'voice + piano: the mix was transcribed too, so "Recover muffled notes" can be offered')
+else:
+    expect(any('six-stem' in w for w in warn) and 'Piano isolation: HT-Demucs' in q.get('models', []),
+           'random-weight six-stem model is caught by its sanity check; HT-Demucs isolates the piano')
+doc = read_json(pdir / 'score' / 'doc.json', {})
+rh = [n['pitch'] for n in doc.get('notes', []) if n['staff'] == 'rh']
+lh = [n['pitch'] for n in doc.get('notes', []) if n['staff'] == 'lh']
+
 expect(rh and lh and np.mean(rh) > np.mean(lh) + 7, f'hands split (RH mean pitch {np.mean(rh):.0f}, LH {np.mean(lh):.0f})')
 sys.path.insert(0, f'{REPO}/tests')
 from bench_piano import score_notes  # noqa: E402

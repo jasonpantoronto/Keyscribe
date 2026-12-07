@@ -1,11 +1,9 @@
 """Audio decoding/encoding. Any format FFmpeg understands is accepted."""
 from __future__ import annotations
 
-import json
 import logging
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -113,10 +111,22 @@ def save_audio(path: str | Path, audio: np.ndarray, sr: int = SR) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = np.clip(audio.T if audio.ndim == 2 else audio, -1.0, 1.0)
     fmt = "FLAC" if path.suffix.lower() == ".flac" else "WAV"
-    subtype = "PCM_16" if fmt == "FLAC" else "PCM_16"
+    subtype = "PCM_16"
     tmp = path.with_suffix(path.suffix + ".part")
     sf.write(str(tmp), data, sr, format=fmt, subtype=subtype)
-    os.replace(tmp, path)
+    # on Windows the replace fails while the player is reading the old file: retry briefly
+    import time
+
+    deadline = time.monotonic() + 10.0
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.1)
 
 
 def read_audio(path: str | Path) -> np.ndarray:

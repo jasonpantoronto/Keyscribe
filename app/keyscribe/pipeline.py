@@ -27,13 +27,16 @@ STAGES = [
 
 
 def _update_project(pdir: Path, **fields):
-    proj = read_json(pdir / "project.json", {})
+    from .store import update_json
+
     analysis = fields.pop("analysis", None)
-    proj.update(fields)
-    if analysis:
-        proj.setdefault("analysis", {}).update(analysis)
-    write_json(pdir / "project.json", proj)
-    return proj
+
+    def change(proj):
+        proj.update(fields)
+        if analysis:
+            proj.setdefault("analysis", {}).update(analysis)
+
+    return update_json(Path(pdir) / "project.json", change)
 
 
 def _with_device_fallback(fn, device_pref, reporter: Reporter, what: str):
@@ -136,7 +139,12 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
         if engine.model_path("stems").is_file():
             stems = _with_device_fallback(do_stems, device_pref, reporter, "piano isolation")
             qp["piano_iso"] = "demucs"
-        if qp.get("sw"):
+        if stems is None:
+            raise FileNotFoundError("piano isolation model")
+        piano_sig, decision = choose_piano_source(accomp, stems, opts.get("source_mode", "auto"))
+        # the six-stem model only matters when the piano has to be pulled out of a band; for a
+        # song with just a singer and a piano the accompaniment already is the piano
+        if qp.get("sw") and decision.get("source") == "piano":
             from .ml.separation import check_stems
 
             try:
@@ -144,18 +152,19 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
                 ok, why = check_stems(accomp, sw, stems)
                 log.info("BS-RoFormer SW check: %s", why)
                 if ok:
-                    stems, qp["piano_iso"] = sw, "sw"
+                    qp["piano_iso"] = "sw"
+                    piano_sig, decision = choose_piano_source(accomp, sw, opts.get("source_mode", "auto"))
                 else:
                     reporter.warn("The six-stem separation model gave an implausible result on this song "
                                   f"({why}), so HT-Demucs isolated the piano instead.")
+                del sw
             except Cancelled:
                 raise
             except Exception as exc:
                 log.warning("BS-RoFormer SW failed: %s", exc, exc_info=True)
                 reporter.warn("The six-stem separation model could not run, so HT-Demucs isolated the piano.")
-        if stems is None:
-            raise FileNotFoundError("piano isolation model")
-        piano_sig, decision = choose_piano_source(accomp, stems, opts.get("source_mode", "auto"))
+        elif qp.get("sw"):
+            log.info("Six-stem separation skipped: %s", decision.get("note"))
         del stems
     except Exception as exc:
         if isinstance(exc, Cancelled):
@@ -172,8 +181,18 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
     # 4. piano transcription -----------------------------------------------------------
     t0 = time.time()
     reporter.stage("transcribe", "Transcribing the piano")
-    notes, pedals, used = transcribe_piano(piano_sig, qp, device_pref, reporter)
+    # For a singer with a piano, the original mix is transcribed too: it has the piano at full
+    # quality, and the "Recover muffled notes" option compares it with the separated track when
+    # the sheet is engraved (ml/fusion.py). Not done when the piano was pulled out of a band.
+    mix_check = (qp.get("mix_check", True) and decision.get("source") == "accompaniment"
+                 and vocal_share > 0.004 and opts.get("vocals", True))
+    notes, pedals, used, mix_notes = transcribe_piano(piano_sig, qp, device_pref, reporter,
+                                                      mix=mix if mix_check else None)
     write_json(data_dir / "notes.json", {"notes": notes, "pedals": pedals, "models": used})
+    if mix_notes is not None:
+        write_json(data_dir / "notes_mix.json", {"notes": mix_notes})
+    else:
+        (data_dir / "notes_mix.json").unlink(missing_ok=True)
     timings["transcribe"] = time.time() - t0
 
     # 5. rhythm ---------------------------------------------------------------------
@@ -240,8 +259,11 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
         build_vocal_notes(pdir)
 
     qp["beat_models"] = qp["beat_models"][:max(1, info.get("models", 1))]
+    if not has_vocals:
+        (data_dir / "notes_mix.json").unlink(missing_ok=True)   # nothing to tell apart without a singer
     _update_project(pdir, analysis={
         "has_vocals": bool(has_vocals), "vocal_share": round(float(vocal_share), 4),
+        "mix_check": bool(has_vocals and (data_dir / "notes_mix.json").exists()),
         "piano_source": decision, "language": language, "beat_source": beats_json["source"],
         "timings": {k: round(v, 1) for k, v in timings.items()},
         "quality": {"preset": qp["preset"], "label": quality.LABELS[qp["preset"]],
@@ -254,10 +276,12 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
     return summary
 
 
-def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Reporter):
+def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Reporter,
+                     mix: np.ndarray | None = None):
     """Run the piano transcriber(s) of the accuracy setting and merge them by note voting.
 
-    Returns (notes, pedals, used) where used lists the models that took part."""
+    With ``mix``, Transkun also transcribes the original mix (for ml/fusion.py).
+    Returns (notes, pedals, used, mix_notes) where used lists the models that took part."""
     from . import quality
     from .ml.ensemble import agreement, combine
     from .ml.piano import PianoTranscriber
@@ -266,7 +290,8 @@ def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Repo
 
     views = quality.TRANSKUN_VIEWS[:max(1, qp["transkun_views"])]
     cost = {"tk": 1.0, "hft": 0.7, "aria": 3.0}
-    plan = ["tk"] * len(views) + (["hft"] if qp.get("hft") else []) + (["aria"] if qp.get("aria") else [])
+    plan = (["tk"] * (len(views) + (mix is not None)) + (["hft"] if qp.get("hft") else [])
+            + (["aria"] if qp.get("aria") else []))
     total = sum(cost[k] for k in plan)
     done = [0.0]
 
@@ -276,7 +301,7 @@ def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Repo
 
     def run_transkun(dev):
         done[0] = 0.0
-        runs, ped = [], []
+        runs, ped, mix_notes = [], [], None
         tr = PianoTranscriber(dev)
         try:
             for i, view in enumerate(views):
@@ -285,11 +310,14 @@ def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Repo
                 if i == 0:
                     ped = p
                 done[0] += cost["tk"]
+            if mix is not None:
+                mix_notes, _ = tr.transcribe(mix, SR, progress=sub("tk"), **views[0])
+                done[0] += cost["tk"]
         finally:
             tr.close()
-        return runs, ped
+        return runs, ped, mix_notes
 
-    tk_runs, pedals = _with_device_fallback(run_transkun, device_pref, reporter, "piano transcription")
+    tk_runs, pedals, mix_notes = _with_device_fallback(run_transkun, device_pref, reporter, "piano transcription")
     used = ["transkun"]
     extra = {}
     for kind, mid, name in (("hft", "piano_hft", "hFT-Transformer"), ("aria", "piano_aria", "Aria-AMT")):
@@ -329,9 +357,9 @@ def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Repo
                               "so it was left out of the vote.")
                 del extra[kind]
     used += list(extra)
-    notes = combine(tk_runs, extra.get("hft"), extra.get("aria"), extra_votes=qp["preset"] == "max")
+    notes = combine(tk_runs, extra.get("hft"), extra.get("aria"), extra_votes=qp["preset"] == "max", pedals=pedals)
     reporter.progress(1.0, force=True)
-    return notes, pedals, used
+    return notes, pedals, used, mix_notes
 
 
 def _lyrics(pdir: Path, vocals: np.ndarray, reporter: Reporter, device_pref: str, proj: dict):
@@ -388,6 +416,9 @@ def run_lyrics(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dic
     vocals = read_audio(pdir / "audio" / "vocals.flac")
     words, language = _lyrics(pdir, vocals, reporter, device_pref, proj)
     build_vocal_notes(pdir)
+    from .engrave import refresh_vocal_in_doc
+
+    refresh_vocal_in_doc(pdir)
     reporter.stage("engrave", "Engraving the sheet music")
     return engrave_project(pdir, progress=reporter.progress)
 

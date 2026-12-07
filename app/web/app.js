@@ -565,6 +565,7 @@
     if (a.time_signature) chips.push(`<span class="chip">${esc(a.time_signature)}</span>`);
     if (a.measures) chips.push(`<span class="chip">${a.measures} bars</span>`);
     if (a.has_vocals) chips.push(`<span class="chip">${icon("lyrics")}${a.lyrics_source === "user" ? "Your lyrics" : a.lyrics_source === "auto" ? "Lyrics" : "Vocal melody"}</span>`);
+    if (p.edited) chips.push(`<span class="chip edited" title="You corrected this sheet by hand">${icon("pencil")}Edited</span>`);
     const comp = ov.composer != null ? ov.composer : p.artist;
     if (comp) chips.unshift(`<span class="chip">${esc(comp)}</span>`);
     $("#sheet-meta").innerHTML = chips.join("");
@@ -589,6 +590,7 @@
     applyZoom();
     $("#pages-wrap").scrollTop = scroll;
     box.classList.remove("dim");
+    if (S.onPages) S.onPages();
   }
 
   function applyZoom() {
@@ -845,7 +847,7 @@
     return best;
   }
   $("#pages").addEventListener("click", (e) => {
-    if (e.button !== 0 || !S.times.length) return;
+    if (e.button !== 0 || !S.times.length || (S.ed && S.ed.on)) return;
     let i = measureFromPoint(e.clientX, e.clientY);
     if (i < 0) { const g = e.target.closest && e.target.closest("g.measure"); i = g ? S.measures.indexOf(g) : -1; }
     if (i < 0 || i >= S.times.length) return;
@@ -856,7 +858,7 @@
     if (hoverRaf) return;
     hoverRaf = requestAnimationFrame(() => {
       hoverRaf = 0;
-      const i = S.times.length ? measureFromPoint(e.clientX, e.clientY) : -1;
+      const i = S.times.length && !(S.ed && S.ed.on) ? measureFromPoint(e.clientX, e.clientY) : -1;
       $("#pages").classList.toggle("over-bar", i >= 0 && i < S.times.length);
       if (i === hoverIdx) return;
       if (hoverRect) { hoverRect.remove(); hoverRect = null; }
@@ -929,12 +931,30 @@
     $("#f-chords").checked = o.chords !== false;
     $("#f-pedal").checked = o.pedal !== false;
     $("#f-dynamics").checked = o.dynamics !== false;
+    $("#f-consistency").checked = o.consistency !== false;
+    $("#f-mix_check").checked = !!o.mix_check;
+    $("#f-mixcheck-row").hidden = !a.mix_check;
+    $("#f-mixcheck-help").hidden = !a.mix_check || !!o.mix_check;
     setSeg("#f-paper", o.paper || "letter");
     $("#f-source").value = o.source_mode || "auto";
     setSeg("#f-quality", S.reQuality || projectQuality(o));
     const q = a.quality;
     $("#f-quality-used").textContent = q ? `Last analysed at ${q.label}: ${(q.models || []).join(" · ")}` : "";
+    $("#f-edits").hidden = !p.edited;
   }
+  $("#btn-revert").onclick = async () => {
+    if (!S.project) return;
+    const ok = await confirmDialog("Revert to the transcription?", "Your hand corrections to this sheet are replaced by the automatic transcription. You can undo this in the editor.", "Revert");
+    if (!ok) return;
+    try {
+      const res = await api(`/api/project/${S.project.id}/reset_edits`, {});
+      if (S.ed) S.ed.doc = res.doc;
+      S.pagesVersion = -2;
+      await loadProject(S.project.id);
+      await refresh();
+      toast("Back to the transcription", "Press Ctrl+Z in the editor to bring your edits back.", { kind: "ok" });
+    } catch (e) { toastError(e); }
+  };
 
   let applyTimer = 0;
   function queueSettings(change, delay = 0) {
@@ -962,8 +982,17 @@
       S.project.options = { ...(S.project.options || {}), ...(body.options || {}) };
       S.project.overrides = { ...(S.project.overrides || {}), ...(body.overrides || {}) };
       fillAdjust();
-      const res = await api(`/api/project/${pid}/settings`, body);
+      let res = await api(`/api/project/${pid}/settings`, body);
+      if (res.needs_confirm === "discard_edits") {
+        const ok = await confirmDialog("Replace your edits?",
+          body.reprocess ? "Re-analysing transcribes the song again, so the notes you corrected by hand are replaced. You can undo this in the editor."
+            : "This setting rebuilds the rhythm of the sheet from the recording, so the notes you corrected by hand are replaced. You can undo this in the editor.",
+          body.reprocess ? "Re-analyse" : "Replace edits");
+        if (!ok) { await loadProject(pid); return; }
+        res = await api(`/api/project/${pid}/settings`, { ...body, discard_edits: true });
+      }
       if (res.queued) { toast("Re-analysing the song", "This takes about as long as the first time."); await refresh(); return; }
+      if (res.doc && S.ed) S.ed.doc = res.doc;
       S.pagesVersion = -2;
       await loadProject(pid);
       await refresh();
@@ -1011,7 +1040,7 @@
       queueSettings({ options: { [key]: b.dataset.v } });
     });
   }
-  for (const key of ["chords", "pedal", "dynamics"]) {
+  for (const key of ["chords", "pedal", "dynamics", "consistency", "mix_check"]) {
     $(`#f-${key}`).addEventListener("change", (e) => queueSettings({ options: { [key]: e.target.checked } }));
   }
   $("#f-quality").addEventListener("click", (e) => {
@@ -1036,7 +1065,7 @@
     let status;
     if (!a.has_vocals) status = `${icon("mic-off")}<span>No singing was detected in this song.</span>`;
     else if (a.lyrics_source === "user") status = `${icon("check")}<span>Your lyrics, matched to the singing.</span>`;
-    else if (a.lyrics_source === "auto" && (p.lyrics_text || "").trim()) status = `${icon("sparkle")}<span>Detected automatically${a.language ? " · " + langName(a.language) : ""}. Edit or replace them below.</span>`;
+    else if (a.lyrics_source === "auto" && (p.lyrics_text || "").trim()) status = `${icon("sparkle")}<span>Detected automatically${a.language ? " · " + esc(langName(a.language)) : ""}. Edit or replace them below.</span>`;
     else status = `${icon("alert")}<span>No words could be recognised. Paste the lyrics to add them.</span>`;
     $("#lyr-status").innerHTML = status;
     const ta = $("#lyr-text");
@@ -1194,6 +1223,8 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); chooseFiles(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") { e.preventDefault(); if (S.view === "sheet") doExport("pdf"); return; }
     if (S.view !== "sheet" || typing) return;
+    if (S.ed && S.ed.on && S.ed.key && S.ed.key(e)) return;
+    if (e.key.toLowerCase() === "e" && !e.ctrlKey && !e.metaKey && !e.altKey && S.ed && S.ed.toggle) { e.preventDefault(); S.ed.toggle(true); return; }
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
     else if (e.key === "ArrowLeft" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (e.shiftKey) seek(audio.currentTime - 5); else stepBar(-1); }
     else if (e.key === "ArrowRight" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (e.shiftKey) seek(audio.currentTime + 5); else stepBar(1); }
@@ -1206,6 +1237,9 @@
 
   // expose a tiny hook for automated UI tests
   window.__ks = { S, select, refresh, openPaths };
+  // what the sheet editor (editor.js) needs from the app
+  window.KS = { S, $, $$, api, toast, toastError, confirmDialog, esc, icon, clamp, fmtTime, loadProject, refresh, audio,
+    seek, togglePlay, closeDrawers, applySettings };
 
   poll();
 })();

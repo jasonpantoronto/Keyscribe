@@ -80,6 +80,7 @@ def run(report_path: str) -> int:
     def engrave():
         from fractions import Fraction
 
+        from .music import score as S
         from .music.arrange import NEvent, build_spec
         from .music.grid import Grid
         from .music.midi import write_score_midi
@@ -98,7 +99,8 @@ def run(report_path: str) -> int:
                  for i, w in enumerate(["Self", "test", "is", "fine"])]
         spec = build_spec(title="Self-test", composer="Keyscribe", grid=grid, key=Key(0, "major", 0), piano=notes,
                           pedals=[], vocal_events=vocal)
-        xml = write_musicxml(spec)
+        doc = S.from_spec(spec, [i * 0.5 for i in range(40)], meta={})
+        xml = write_musicxml(doc)
         svgs = render_svgs(xml, "letter", header={"title": "Self-test", "composer": "Keyscribe"})
         out = {"pages": len(svgs), "svg_bytes": len(svgs[0])}
         with tempfile.TemporaryDirectory() as d:
@@ -106,9 +108,7 @@ def run(report_path: str) -> int:
             pdf = Path(d) / "t.pdf"
             svgs_to_pdf(svgs, pdf)
             out["pdf_bytes"] = pdf.stat().st_size
-            from .engrave import _spec_summary
-
-            write_score_midi(_spec_summary(spec), Path(d) / "t.mid")
+            write_score_midi(doc, Path(d) / "t.mid")
             out["midi_bytes"] = (Path(d) / "t.mid").stat().st_size
         return out
 

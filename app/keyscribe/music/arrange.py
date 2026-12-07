@@ -408,13 +408,20 @@ def total_length(grid: Grid, last_ql: Fraction) -> Fraction:
 def build_spec(*, title: str, composer: str, grid: Grid, key: Key, piano: list[QNote],
                pedals: list[dict], vocal_events: list[NEvent] | None, detail: str = "full",
                show_chords: bool = True, show_pedal: bool = True, show_dynamics: bool = True,
-               layout: str = "vocal_piano") -> ScoreSpec:
+               layout: str = "vocal_piano", repeat_groups: list | None = None,
+               repeat_starts: list | None = None) -> ScoreSpec:
     bq = grid.beat_ql
     from ..ml.staff_gnn import hand_prior
 
     # learned hand evidence (graph network) + the musical constraints of the beam search
     prior = hand_prior(piano, grid.bar_ql) if piano else None
     rh_notes, lh_notes = assign_hands(piano, bq, prior=prior, prior_w=1.0 if prior else 0.0)
+    if repeat_groups:
+        from .consistency import unify_hands
+
+        rh_notes, lh_notes = unify_hands(rh_notes, lh_notes, repeat_groups, repeat_starts)
+        rh_notes.sort(key=lambda q: (q.on, q.pitch))
+        lh_notes.sort(key=lambda q: (q.on, q.pitch))
     simple = detail == "simple"
     rh = build_events(rh_notes, bq, max_notes=4 if simple else None)
     lh = build_events(lh_notes, bq, max_notes=3 if simple else None)

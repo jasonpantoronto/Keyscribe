@@ -198,7 +198,7 @@ def main(argv=None) -> int:
     except OSError:
         pass
     if files:
-        threading.Thread(target=lambda: app.events.append({"type": "opened", **app.open_files(files)}),
+        threading.Thread(target=lambda: app.add_event({"type": "opened", **app.open_files(files)}),
                          daemon=True).start()
 
     if "--browser" in argv or os.environ.get("KEYSCRIBE_BROWSER") == "1":
@@ -237,7 +237,7 @@ def main(argv=None) -> int:
                 last_drop["key"], last_drop["t"] = key, time.time()
             if dropped:
                 res = app.open_files(dropped)
-                app.events.append({"type": "opened", **res})
+                app.add_event({"type": "opened", **res})
         except Exception:
             log.exception("drop failed")
 

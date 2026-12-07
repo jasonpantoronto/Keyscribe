@@ -1,7 +1,6 @@
 """Build the sheet music from a project's stored analysis (no AI needed: fast re-engraving)."""
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 from fractions import Fraction
@@ -11,27 +10,14 @@ import numpy as np
 
 from .music.arrange import NEvent, build_spec
 from .music.grid import Grid, build_grid
-from .music.musicxml import write_musicxml
+from .music import score as S
+from .music.musicxml import Emitted, write_musicxml
 from .music.quantize import quantize_notes, quantize_positions
+from .store import read_json, update_json, write_json  # noqa: F401  (re-exported)
 from .music.render import render_svgs
 from .music.theory import MAJOR_FIFTHS, MINOR_FIFTHS, Key, estimate_key, key_from_name
 
 log = logging.getLogger("keyscribe.engrave")
-
-
-def read_json(path: Path, default=None):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return default
-
-
-def write_json(path: Path, data) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
 
 
 def _transpose_key(key: Key, semis: int) -> Key:
@@ -90,10 +76,31 @@ def _merge_syllabic(a, b):
     return a
 
 
-def engrave_project(project_dir: Path, progress=None) -> dict:
-    """(Re)create score.musicxml and SVG pages for a project. Returns the analysis summary."""
-    pdir = Path(project_dir)
-    proj = read_json(pdir / "project.json", {})
+def _mix_check(pdir: Path, notes: list[dict], stats: dict) -> list[dict]:
+    """The "Recover muffled notes" option: compare with the transcription of the original mix
+    (ml/fusion.py). Needs the files a voice + piano analysis leaves; otherwise changes nothing."""
+    data = Path(pdir) / "data"
+    mix = read_json(data / "notes_mix.json")
+    if not mix or not (data / "pitch.npz").exists():
+        return notes
+    try:
+        from .ml.evidence import from_file
+        from .ml.fusion import fuse
+
+        with np.load(data / "pitch.npz") as z:
+            f0 = z["f0"].astype(float)
+        audio = Path(pdir) / "audio"
+        out = fuse(notes, mix.get("notes", []), f0, from_file(audio / "mix.flac"), stats=stats,
+                   ev_acc=from_file(audio / "piano.flac"))
+        log.info("Mix check: %s", stats)
+        return out
+    except Exception as exc:
+        log.warning("Mix check failed: %s", exc, exc_info=True)
+        return notes
+
+
+def build_auto_doc(pdir: Path, proj: dict, progress=None) -> tuple[dict, dict]:
+    """The automatic arrangement of a project's analysis as a score doc (see music/score.py)."""
     opts = proj.get("options", {})
     ov = proj.get("overrides", {})
     notes_data = read_json(pdir / "data" / "notes.json", {"notes": [], "pedals": []})
@@ -103,13 +110,16 @@ def engrave_project(project_dir: Path, progress=None) -> dict:
 
     notes = notes_data.get("notes", [])
     pedals = notes_data.get("pedals", [])
+    mix_stats: dict = {}
+    if opts.get("mix_check") and notes:
+        notes = _mix_check(pdir, notes, mix_stats)
     vocal_raw = vocal.get("notes", []) if opts.get("vocals", True) else []
     # the key is estimated on the original pitches, then transposed with them
     detected_key = estimate_key(notes + vocal_raw)
     semis = int(ov.get("transpose") or 0)
     if semis:
         notes = [dict(n, pitch=int(min(108, max(21, n["pitch"] + semis)))) for n in notes]
-    vnotes = vocal.get("notes", []) if opts.get("vocals", True) else []
+    vnotes = vocal_raw
     if semis and vnotes:
         vnotes = [dict(n, pitch=n["pitch"] + semis) for n in vnotes]
     if progress:
@@ -130,6 +140,7 @@ def engrave_project(project_dir: Path, progress=None) -> dict:
     grid_overrides = {k: ov.get(k) for k in ("time_signature", "bar_offset") if ov.get(k)}
     all_for_grid = notes + [dict(start=n["start"], end=n["end"], pitch=n["pitch"], velocity=70) for n in vnotes]
     grid = build_grid(beat_info, all_for_grid or notes, duration, grid_overrides)
+    detected_bpm = float(grid.bpm)
     if ov.get("bpm"):
         grid.bpm = float(ov["bpm"])
 
@@ -140,23 +151,61 @@ def engrave_project(project_dir: Path, progress=None) -> dict:
         key = _transpose_key(detected_key, semis)
     q = quantize_notes(notes, grid, detail)
     vevents = quantize_vocal(vnotes, grid, detail)
+    groups, starts, cons_log = None, None, []
+    if opts.get("consistency", True) and q:
+        from .ml.evidence import from_file as load_evidence
+        from .music.arrange import total_length
+        from .music.consistency import make_consistent
+
+        bq_ = grid.beat_ql
+        last = max(n.off for n in q)
+        total = total_length(grid, last)
+        pickup = grid.pickup_beats * bq_
+        starts = ([Fraction(0)] if pickup > 0 else []) + [pickup + k * grid.bar_ql
+                                                          for k in range(int((total - pickup) / grid.bar_ql) + 1)
+                                                          if pickup + k * grid.bar_ql < total]
+        ev = load_evidence(pdir / "audio" / "piano.flac")
+
+        def time_of_ql(x):
+            return grid.time_of_beat(float(Fraction(x) / bq_) - grid.pickup_beats)
+
+        q, groups = make_consistent(q, starts, total, time_of_ql, ev, log=cons_log)
     if progress:
         progress(0.35)
 
     title = ov.get("title") or proj.get("title") or "Untitled"
     composer = ov.get("composer") if ov.get("composer") is not None else (proj.get("artist") or "")
     spec = build_spec(title=title, composer=composer, grid=grid, key=key, piano=q, pedals=pedals,
-                      vocal_events=vevents or None, detail=detail, show_chords=opts.get("chords", True),
-                      show_pedal=opts.get("pedal", True), show_dynamics=opts.get("dynamics", True),
-                      layout=opts.get("layout", "vocal_piano"))
-    score_dir = pdir / "score"
+                      vocal_events=vevents or None, detail=detail, repeat_groups=groups, repeat_starts=starts)
+    bq = float(grid.beat_ql)
+    n_beats = int(np.ceil(float(spec.total_ql) / bq)) + 2
+    beat_times = np.atleast_1d(grid.time_of_beat(np.arange(n_beats, dtype=float) - grid.pickup_beats))
+    doc = S.from_spec(spec, [float(t) for t in beat_times], meta={"subtitle": ov.get("subtitle") or ""})
+    doc["tempo"]["auto_bpm"] = round(detected_bpm, 2)
+    extra = {"grid_source": grid.source}
+    if cons_log:
+        extra["repeats"] = cons_log[0]
+    if mix_stats:
+        extra["mix_recovered"] = mix_stats.get("mix_restored", 0)
+    return doc, extra
+
+
+def render_doc(pdir: Path, doc: dict, opts: dict, progress=None) -> int:
+    """Write score.musicxml, the SVG pages and timing.json for a doc. Returns the page count."""
+    score_dir = Path(pdir) / "score"
     score_dir.mkdir(parents=True, exist_ok=True)
-    xml = write_musicxml(spec, score_dir / "score.musicxml")
+    emitted = Emitted()
+    if not opts.get("vocals", True):
+        doc = {**doc, "notes": [n for n in doc["notes"] if n["staff"] != "vocal"]}
+    xml = write_musicxml(doc, score_dir / "score.musicxml", layout=opts.get("layout", "vocal_piano"),
+                         show_chords=opts.get("chords", True), show_pedal=opts.get("pedal", True),
+                         show_dynamics=opts.get("dynamics", True), emitted=emitted)
     if progress:
         progress(0.55)
-    subtitle = ov.get("subtitle") or ""
-    header = {"title": title, "subtitle": subtitle, "composer": composer}
-    svgs = render_svgs(xml, opts.get("paper", "letter"), header=header)
+    meta = doc.get("meta", {})
+    header = {"title": meta.get("title") or "Untitled", "subtitle": meta.get("subtitle") or "",
+              "composer": meta.get("composer") or "", "left": meta.get("lyricist") or ""}
+    svgs = render_svgs(xml, opts.get("paper", "letter"), header=header, emitted=emitted)
     pages_dir = score_dir / "pages"
     tmp_dir = score_dir / "pages.new"
     if tmp_dir.exists():
@@ -167,55 +216,93 @@ def engrave_project(project_dir: Path, progress=None) -> dict:
     if pages_dir.exists():
         shutil.rmtree(pages_dir, ignore_errors=True)
     tmp_dir.replace(pages_dir)
-    # PDF / MIDI exports become stale
-    for stale in ("score.pdf", "score.mid", "notes.flac"):
+    # PDF / MIDI exports and the rendered notes become stale
+    for stale in ("score.pdf", "score.mid", "notes.flac", "spec.json"):
         (score_dir / stale).unlink(missing_ok=True)
-    bq = float(grid.beat_ql)
-    n_beats = int(np.ceil(float(spec.total_ql) / bq)) + 2
-    timing = {
-        "measure_times": [round(t, 3) for t in spec.measure_times],
-        "measure_ql": [float(x) for x in spec.measure_starts()],
-        "bpm": spec.bpm,
-        "quarter_bpm": spec.bpm * float(spec.beat_ql),
-        "pickup": float(spec.pickup_ql),
-        # audio time of every beat of the sheet (beat k starts at k * beat_ql quarter notes)
-        "beat_ql": bq,
-        "beat_times": [round(float(t), 4) for t in
-                       np.atleast_1d(grid.time_of_beat(np.arange(n_beats, dtype=float) - grid.pickup_beats))],
-    }
-    write_json(score_dir / "timing.json", timing)
-    write_json(score_dir / "spec.json", _spec_summary(spec))
-    summary = {
+    write_json(score_dir / "timing.json", S.timing_json(doc))
+    return len(svgs)
+
+
+def doc_summary(doc: dict, opts: dict) -> dict:
+    meas = S.measures(doc)
+    num, den = (meas[0]["num"], meas[0]["den"]) if meas else (4, 4)
+    compound = S.is_compound(num, den)
+    fifths, mode = int(doc["key"]["fifths"]), doc["key"].get("mode", "major")
+    tonic = (MINOR_INV if mode == "minor" else MAJOR_INV).get(fifths, 0)
+    key = Key(tonic, mode, fifths)
+    piano = [n for n in doc["notes"] if n["staff"] != "vocal"]
+    vocal = [n for n in doc["notes"] if n["staff"] == "vocal"]
+    return {
         "key": key.name,
         "key_short": key.short,
-        "bpm": round(spec.bpm),
-        "beat_unit": "dotted-quarter" if spec.compound else ("quarter" if spec.ts_den == 4 else "eighth" if spec.ts_den == 8 else "half"),
-        "time_signature": f"{spec.ts_num}/{spec.ts_den}",
-        "measures": len(spec.measure_starts()),
-        "pages": len(svgs),
-        "notes": len(q),
-        "vocal_notes": len(vevents),
-        "chords": len(spec.chords),
-        "has_vocal_staff": "vocal" in spec.staves,
-        "grid_source": grid.source,
+        "bpm": round(float(doc["tempo"]["bpm"])),
+        "beat_unit": "dotted-quarter" if compound else ("quarter" if den == 4 else "eighth" if den == 8 else "half"),
+        "time_signature": f"{num}/{den}",
+        "measures": len(meas),
+        "notes": len(piano),
+        "vocal_notes": len(vocal),
+        "chords": len(doc.get("chords", [])),
+        "has_vocal_staff": bool(vocal) and opts.get("layout", "vocal_piano") == "vocal_piano"
+        and opts.get("vocals", True),
     }
+
+
+MAJOR_INV = {v: k for k, v in MAJOR_FIFTHS.items()}
+MINOR_INV = {v: k for k, v in MINOR_FIFTHS.items()}
+
+
+def apply_overrides_to_doc(doc: dict, proj: dict) -> None:
+    """Title, subtitle and composer always come from the project (the Adjust panel)."""
+    ov = proj.get("overrides", {})
+    doc["meta"]["title"] = ov.get("title") or proj.get("title") or doc["meta"].get("title") or "Untitled"
+    doc["meta"]["composer"] = ov.get("composer") if ov.get("composer") is not None else (proj.get("artist") or "")
+    doc["meta"]["subtitle"] = ov.get("subtitle") or ""
+
+
+def is_edited(pdir: Path, proj: dict | None = None) -> bool:
+    proj = proj if proj is not None else read_json(Path(pdir) / "project.json", {})
+    return bool(proj.get("edited")) and (Path(pdir) / "score" / "doc.json").exists()
+
+
+def engrave_project(project_dir: Path, progress=None) -> dict:
+    """(Re)create the doc (unless the user edited it), score.musicxml and the SVG pages.
+    Returns the analysis summary."""
+    pdir = Path(project_dir)
     proj = read_json(pdir / "project.json", {})
-    proj.setdefault("analysis", {}).update(summary)
-    proj["version"] = int(proj.get("version", 0)) + 1
-    write_json(pdir / "project.json", proj)
+    opts = proj.get("options", {})
+    extra = {}
+    if is_edited(pdir, proj):
+        doc = read_json(pdir / "score" / "doc.json")
+    else:
+        doc, extra = build_auto_doc(pdir, proj, progress)
+    apply_overrides_to_doc(doc, proj)
+    write_json(pdir / "score" / "doc.json", doc)
+    pages = render_doc(pdir, doc, opts, progress)
+    summary = {**doc_summary(doc, opts), "pages": pages, **extra}
+    def bump(p):
+        p.setdefault("analysis", {}).update(summary)
+        p["version"] = int(p.get("version", 0)) + 1
+
+    update_json(pdir / "project.json", bump)
     if progress:
         progress(1.0)
     return summary
 
 
-def _spec_summary(spec) -> dict:
-    def ev(e):
-        return [float(e.on), float(e.off), list(e.pitches), e.velocity, e.lyric, e.syllabic]
-
-    return {
-        "ts": [spec.ts_num, spec.ts_den], "compound": spec.compound, "bpm": spec.bpm,
-        "quarter_bpm": spec.bpm * float(spec.beat_ql), "pickup": float(spec.pickup_ql),
-        "total": float(spec.total_ql), "key": spec.key.to_dict(), "title": spec.title, "composer": spec.composer,
-        "staves": {k: [ev(e) for e in v] for k, v in spec.staves.items()},
-        "pedals": [[float(a), float(b)] for a, b in spec.pedals],
-    }
+def refresh_vocal_in_doc(pdir: Path) -> None:
+    """New lyrics on an edited sheet: replace only the vocal staff of the doc with a freshly
+    arranged one, keeping the user's piano edits."""
+    pdir = Path(pdir)
+    proj = read_json(pdir / "project.json", {})
+    if not is_edited(pdir, proj):
+        return
+    doc = read_json(pdir / "score" / "doc.json")
+    auto, _ = build_auto_doc(pdir, proj)
+    doc["notes"] = [n for n in doc["notes"] if n["staff"] != "vocal"]
+    for n in auto["notes"]:
+        if n["staff"] == "vocal":
+            doc["notes"].append({**n, "id": S.new_id(doc, "notes")})
+    if any(n["staff"] == "vocal" for n in doc["notes"]) and "vocal" not in doc["staves"]:
+        doc["staves"] = ["vocal"] + [s for s in doc["staves"] if s != "vocal"]
+    S.normalize(doc)
+    write_json(pdir / "score" / "doc.json", doc)

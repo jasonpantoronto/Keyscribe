@@ -59,8 +59,10 @@ def build_library():
         for d in src.iterdir():
             if (d / "score" / "pages" / "page-1.svg").exists():
                 shutil.copytree(d, paths.library_dir() / d.name)
-                library.update_project(d.name, status="ready", analysis={"has_vocals": True, "lyrics_source": "auto", "language": "en"},
+                library.update_project(d.name, status="ready", edited=False,
+                                       analysis={"has_vocals": True, "lyrics_source": "auto", "language": "en"},
                                        lyrics_text="Let's go fishin'\ndown by the river side today\nwe will catch")
+                engrave_project(paths.library_dir() / d.name)   # with this version's engraver
                 ids["vocal"] = d.name
                 break
     return ids
