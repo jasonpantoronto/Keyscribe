@@ -2,6 +2,30 @@
 
 All notable changes to Keyscribe are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-08
+
+### Added
+- **Write a sheet from scratch.** **Blank sheet** (<kbd>Ctrl</kbd>+<kbd>N</kbd>) starts an empty sheet: choose the title, composer, key, time signature, tempo, number of bars, a pickup and whether there is a voice staff. It opens in the editor, ready to write.
+  - It needs no recording and no AI engine, so it also works while the engine is still installing.
+  - The Notes player plays it at its tempo, and it exports to PDF, MusicXML and MIDI like any other sheet.
+  - Empty bars are drawn wide enough to click notes into, and a click lands on the beat under the pointer.
+- **Add, insert and delete bars** (editor, **Bars** menu). Everything after the change moves along. On a sheet made from a recording the bars stay in step with the audio, so there bars can only be added after the music ends.
+- **Out-of-tune pianos and off-speed recordings.** Keyscribe now measures how far a recording is from concert pitch and, when it is more than 12 cents off, brings it to concert pitch for the transcription. On our benchmark a piano 30 cents flat lost 4.5% of its notes and one 45 cents off lost over 90%; corrected, both transcribe as well as a tuned piano (99.7%). The Adjust panel says when a recording was corrected.
+
+### Improved
+- **The piano that plays your sheet** now follows the sampled instrument's own definition:
+  - Soft and loud notes are about 35 dB apart, as on a real piano (13 dB before, which made everything sound mezzo-forte).
+  - Loudness rises smoothly with velocity instead of in steps.
+  - The top octave and a half rings on after the key is released (those strings have no dampers), and bass strings are damped more slowly than treble ones.
+  - The level is set from the sheet's typical passages, so it hardly changes when a single loud chord is added or removed.
+- **Typing notes** (<kbd>A</kbd>–<kbd>G</kbd>) continues after the selected note instead of on top of it.
+
+### Tested and not added
+- **Render and compare.** We tested refining the transcription by playing it on the synthesizer, comparing that with the recording and changing the notes of poorly matching sections. It did not help, even when the synthesizer was the very piano in the recording. The match reflects the piano and the room far more than the notes; dropping poorly matching notes changed the score by between −0.3 and +0.2 points depending on the recording; and adding notes where the audio was unexplained added hundreds to thousands of wrong notes for every right one. The experiment and its numbers are in [ACCURACY.md](docs/ACCURACY.md#render-and-compare).
+
+### Fixed
+- **Benchmarks.** Where a score doubles a pitch at the same moment, the second copy counted as a missed note. Counting the key once raises every note score in [ACCURACY.md](docs/ACCURACY.md) by 0.4 to 0.8 points (Fast on clean piano: 99.7%, not 99.2%).
+
 ## [1.3.0] - 2026-12-07
 
 ### Added
@@ -77,5 +101,6 @@ All notable changes to Keyscribe are listed here. Versions follow [Semantic Vers
 - **Library** of saved sheets, light and dark themes, and Song/Piano playback.
 - **Windows installer.** You choose the install folder, and the AI engine downloads once, with GPU detection (CUDA 12.8 / 12.6) and a CPU fallback.
 
+[1.4.0]: https://github.com/jasonpantoronto/Keyscribe/releases/tag/v1.4.0
 [1.3.0]: https://github.com/jasonpantoronto/Keyscribe/releases/tag/v1.3.0
 [1.2.0]: https://github.com/jasonpantoronto/Keyscribe/releases/tag/v1.2.0

@@ -34,7 +34,7 @@ flowchart TB
 | Prepare | `audio_io.py` | FFmpeg decodes anything (audio or video) to 44.1 kHz stereo. |
 | Vocals | `ml/separation.py`, `ml/bs_roformer.py`, `ml/melband_roformer.py` | Splits vocals from accompaniment. At Maximum, a second model is averaged in. |
 | Piano | `ml/separation.py` | HT-Demucs 6-stem decides whether the accompaniment is a piano. For a singer with a piano (Keyscribe's main case) the accompaniment is transcribed directly. When the piano has to be pulled out of a band, BS-RoFormer SW does it at High/Maximum; a sanity check (`check_stems`) falls back to Demucs if the SW stems don't add up. If no piano is found, the whole accompaniment is transcribed. |
-| Transcribe | `ml/piano.py`, `ml/ensemble.py`, `ml/hft.py`, `ml/aria.py` | Transkun v2 gives notes, velocities and pedal. At High/Maximum several shifted views vote on each note (`ensemble.combine`), and hFT-Transformer gives note ends while the sustain pedal is up. For a singer with a piano, Transkun also transcribes the original mix (for the mix check below). |
+| Transcribe | `ml/piano.py`, `ml/ensemble.py`, `ml/hft.py`, `ml/aria.py` | Transkun v2 gives notes, velocities and pedal. At High/Maximum several shifted views vote on each note (`ensemble.combine`), and hFT-Transformer gives note ends while the sustain pedal is up. For a singer with a piano, Transkun also transcribes the original mix (for the mix check below). Before any of this, `ml/tuning.py` measures how far the piano is from concert pitch; a recording more than 12 cents off is resampled to concert pitch for the transcribers, and the note times are scaled back. |
 | Rhythm | `ml/beats.py`, `music/grid.py` | Beat This! tracks beats and downbeats (averaged over three models at High/Maximum). The beat grid gives tempo, meter and pickup. |
 | Melody | `ml/melody.py` | CREPE pitch tracking of the vocals, segmented into notes at the sung syllables. |
 | Mix check | `ml/fusion.py`, `ml/evidence.py` | Compares the transcription of the separated piano with the transcription of the original mix, using the sung pitch to tell the singer from the piano: piano notes the separation muffled are put back, singing that leaked into the piano track is dropped. |
@@ -53,11 +53,13 @@ The analysis results are stored as JSON in the project folder. The automatic she
   - **Hand assignment.** A beam search over chords considers hand span, register, voice-leading and crossings. It also uses the left/right probabilities from the staff GNN (`ml/staff_gnn.py`). The GNN runs in NumPy, so engraving needs no PyTorch.
   - **Notation.** Voices, ties, rests, dynamics from velocities, and pedal marks.
   - **Chord symbols.** One per bar, or one per half bar when the harmony clearly changes.
-- **`music/score.py`**: the score document ("doc"): every note and mark on the sheet as plain JSON, with positions as exact fractions of a quarter note. The automatic arrangement is converted into a doc; the editor changes it with a small set of operations (add, update, delete, transpose, key, time, tempo, clef…), after which `normalize` keeps every voice a clean sequence of chords (edited notes win) and every mark inside the score.
+- **`music/score.py`**: the score document ("doc"): every note and mark on the sheet as plain JSON, with positions as exact fractions of a quarter note. The automatic arrangement is converted into a doc; the editor changes it with a small set of operations (add, update, delete, transpose, key, time, tempo, clef, bars…), after which `normalize` keeps every voice a clean sequence of chords (edited notes win) and every mark inside the score.
 - **`music/musicxml.py`**: MusicXML 4.0 writer for a doc, covering the vocal staff with lyrics and the piano grand staff with two voices per staff, ties, slurs, articulations, ornaments, fingerings, grace notes, dynamics, hairpins, ottavas, pedal, chord symbols, texts, repeats, endings and breaks. It records which doc element each written element came from (`Emitted`), so the rendered SVG can carry the doc ids.
 - **`music/render.py`**: Verovio renders the SVG pages shown in the app, and the ids Verovio renames are mapped back to doc ids through its MEI. PyMuPDF assembles the PDF.
 - **`music/synth.py`**: renders the sheet as audio for the Notes player.
-  - Uses a sampled grand piano with four velocity layers, pitch-shifted to fill the gaps, and handles sustain pedal and re-striking.
+  - Uses a sampled grand piano (Salamander, four of its sixteen velocity layers), pitch-shifted to fill the gaps, and handles sustain pedal and re-striking.
+  - Follows the instrument's own definition: loudness rises with velocity over about 35 dB (the layers' natural levels, interpolated, plus the instrument's 73% velocity tracking), the top octave and a half has no dampers, and bass dampers act more slowly than treble ones.
+  - Sets the output level from the sheet's typical passages and limits peaks, so the level does not jump when one loud chord is added or removed.
   - Notes are placed on the detected beat times, so the Notes track lines up with the original recording.
 
 ## Data on disk
@@ -98,6 +100,12 @@ The UI is plain HTML, CSS and JavaScript (`app/web`), with no framework and no b
 - **Playback sync.** The player maps the current time to a bar through `score/timing.json`, which holds bar start times and beat times.
 - **Themes.** Light and dark themes are CSS custom properties.
 - **Sheet editor** (`editor.js`). Works directly on the rendered SVG: every note, rest and mark carries its doc id, so a click selects the element and a drag moves it (pitch from the staff position, clef, key and ottava; position from the bar's note x-coordinates). Each change is sent as doc operations to `POST /api/project/<id>/edit`; the server applies them, re-engraves and returns the new doc. Undo and redo keep up to 100 earlier docs per sheet in the server's memory. Adjust-panel changes that rebuild the rhythm from the recording ask before replacing hand edits; transposing, the key, the time signature and the tempo are applied to an edited sheet as doc operations instead.
+
+## Sheets written from scratch
+
+**Blank sheet** creates a project with no recording: `score.blank_doc` makes a doc of empty bars, and the project is marked `blank` and `edited`, so engraving always starts from the saved doc and nothing is ever analysed. Such a sheet is timed from its tempo instead of a beat grid, plays through the Notes player only, is engraved with wider empty bars (`render.py`, `roomy`) so there is room to click notes in, and ignores the settings that need a recording. It can be opened while the AI engine is still being installed.
+
+Bars are added, inserted and deleted with the `bars` operation, which moves everything after the change along with it. A sheet that follows a recording keeps its bars in step with the audio, so there the operation only adds bars after the music and removes empty bars past the end of the recording.
 
 ## Shared files
 

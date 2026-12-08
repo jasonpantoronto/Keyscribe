@@ -6,7 +6,7 @@
 
 **Turn any song into piano sheet music, on your own PC.**
 
-Drop in a song. Keyscribe removes the vocals, finds the piano and writes out every note for both hands, with tempo, time signature, key, chord symbols and lyrics. It is made above all for songs with a singer and a piano, and you can correct anything on the sheet afterwards.
+Drop in a song. Keyscribe removes the vocals, finds the piano and writes out every note for both hands, with tempo, time signature, key, chord symbols and lyrics. It is made above all for songs with a singer and a piano, and you can correct anything on the sheet afterwards, or write a sheet of your own from a blank page.
 
 [![Download](https://img.shields.io/github/v/release/jasonpantoronto/Keyscribe?label=download&color=e8c372)](https://github.com/jasonpantoronto/Keyscribe/releases/latest)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
@@ -23,6 +23,8 @@ Drop in a song. Keyscribe removes the vocals, finds the piano and writes out eve
 - **Every note, both hands.** Transkun v2 transcribes the piano, including pedalling and dynamics. A graph neural network then decides which notes go to the left hand and which to the right.
 - **A complete sheet.** You get tempo, time signature, key signature, bar lines, chord symbols, dynamics and pedal marks. Songs with a singer also get a vocal staff with the lyrics under the notes.
 - **Repeats that match.** Music repeats, and Keyscribe uses that: bars that are copies of each other are written the same way, with notes put back or removed only where the audio agrees.
+- **Out-of-tune pianos.** A piano that has gone flat, or a recording that was sped up or slowed down, is measured and brought to concert pitch before it is transcribed. Without that, a piano 30 cents flat loses about 4% of its notes, and one nearly a quarter tone off loses over 90% of them.
+- **Write your own.** Start from a blank sheet: pick the key, time signature and tempo, then write in the editor, add or remove bars as you go, and hear it played on a sampled grand piano. This needs no recording and no AI engine.
 - **Edit the sheet.** Transcription is never perfect, so every sheet is editable. Drag notes, add or delete notes and rests, and add anything a piano sheet can carry: accidentals, ties, slurs, articulations, ornaments, fingerings, dynamics and hairpins, pedal and octave lines, chord symbols, lyrics, texts, key, time and clef changes, repeats and endings. Undo and redo go back up to 100 steps.
 - **Lyrics that fit.** Keyscribe detects the lyrics automatically. You can also paste your own, and Keyscribe matches every word to the melody.
 - **Play from any bar.** Click a bar to start playback there. Drag the timeline to rewind or skip ahead, or play at ¾ or ½ speed. Choose what you hear:
@@ -40,7 +42,7 @@ Drop in a song. Keyscribe removes the vocals, finds the piano and writes out eve
 
 ## Download and install
 
-1. Download **`Keyscribe-Setup-1.3.0.exe`** from the [latest release](https://github.com/jasonpantoronto/Keyscribe/releases/latest).
+1. Download **`Keyscribe-Setup-1.4.0.exe`** from the [latest release](https://github.com/jasonpantoronto/Keyscribe/releases/latest).
 2. Run it and choose where to install. The AI engine is stored in the same folder, so a drive with free space (ideally an SSD) is best.
 3. Start Keyscribe. On first launch it downloads its AI engine (about 7 GB) once, with a progress bar, and checks every file.
 
@@ -62,6 +64,10 @@ Drop in a song. Keyscribe removes the vocals, finds the piano and writes out eve
 2. **Wait.** Progress is shown for each step: vocals, piano, notes, tempo, melody, lyrics and engraving. You can keep using the app while it works.
 3. **Read, play and export.** The sheet opens when it's ready. Every sheet is kept in your library on the left.
 
+To write a sheet of your own instead, click **Blank sheet** (<kbd>Ctrl</kbd>+<kbd>N</kbd>), choose the title, key, time signature, tempo and number of bars, and start writing: the new sheet opens in the editor.
+
+<img src="docs/images/blank.png" alt="A sheet being written from scratch, with the Bars menu open" width="900">
+
 <img src="docs/images/adjust.png" alt="The Adjust panel" width="49%"> <img src="docs/images/sheet-light.png" alt="Light theme" width="49%">
 
 ### Editing the sheet
@@ -74,6 +80,7 @@ Press **Edit** above the sheet (or <kbd>E</kbd>). The toolbar has everything for
 - **Move** notes by dragging them: up and down changes the pitch, sideways the position, and onto the other staff the hand.
 - **Add notes** with the note tool (<kbd>N</kbd>): pick a length, then click on a staff. Clicking on an existing chord adds to it.
 - **Add marks** from the menus: articulations and ornaments, dynamics and hairpins, lines (slurs, pedal, octave lines), text (chord symbols, lyrics, expressions), and bars (bar lines, repeats, endings, key, time and clef changes, breaks).
+- **Add and remove bars** from the **Bars** menu: add bars at the end, insert a bar before the selected one, or delete the selected bars. On a sheet made from a recording the bars stay in step with the audio, so there bars can only be added after the music ends.
 
 | Key | Action |
 |---|---|
