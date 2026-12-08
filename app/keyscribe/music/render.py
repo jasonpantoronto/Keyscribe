@@ -13,7 +13,9 @@ PAPER = {
 }
 
 
-def _toolkit(paper: str = "letter", scale: int = 40):
+def _toolkit(paper: str = "letter", scale: int = 40, roomy: bool = False):
+    """roomy: for a sheet being written: empty bars are wide enough to click notes into, and the
+    last line is stretched to the full width like the others."""
     import verovio
 
     tk = verovio.toolkit(False)
@@ -52,6 +54,8 @@ def _toolkit(paper: str = "letter", scale: int = 40):
         "svgAdditionalAttribute": ["staff@n", "layer@n"],  # data-n: which staff / voice (for the editor)
         "xmlIdSeed": 1,
     })
+    if roomy:
+        tk.setOptions({"measureMinWidth": 30, "minLastJustification": 0.25})
     return tk
 
 
@@ -131,10 +135,11 @@ def id_map(mei: str, emitted) -> dict:
     return out
 
 
-def render_svgs(musicxml: str, paper: str = "letter", header: dict | None = None, emitted=None) -> list[str]:
+def render_svgs(musicxml: str, paper: str = "letter", header: dict | None = None, emitted=None,
+                roomy: bool = False) -> list[str]:
     """Render every page to an SVG string. With ``emitted`` (from the MusicXML writer) the
     elements Verovio renames get their doc ids back, so the editor can select them."""
-    tk = _toolkit(paper)  # automatic line breaks also honour the system / page breaks in the score
+    tk = _toolkit(paper, roomy=roomy)  # automatic line breaks also honour the system / page breaks in the score
     if not tk.loadData(musicxml):
         raise RuntimeError("The engraver could not read the generated score.")
     mei = tk.getMEI() if (header or emitted is not None) else ""
@@ -142,13 +147,13 @@ def render_svgs(musicxml: str, paper: str = "letter", header: dict | None = None
         m = re.search(r"<scoreDef[^>]*>", mei)
         if m and "<pgHead" not in mei:
             mei2 = mei[: m.end()] + _page_head(header) + mei[m.end():]
-            tk = _toolkit(paper)
+            tk = _toolkit(paper, roomy=roomy)
             # a different id seed: ids generated for the header must not repeat ids in the score
             tk.setOptions({"xmlIdSeed": 7919})
             if tk.loadData(mei2):
                 mei = mei2
             else:
-                tk = _toolkit(paper)
+                tk = _toolkit(paper, roomy=roomy)
                 tk.loadData(musicxml)
     mapping = id_map(mei, emitted) if emitted is not None and mei else {}
     pages = tk.getPageCount()

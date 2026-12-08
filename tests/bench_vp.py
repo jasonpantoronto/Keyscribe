@@ -35,8 +35,17 @@ def load(path):
     return a.T.copy()
 
 
+_TRUTH = {}
+
+
 def truth(name):
-    return json.loads((BENCH / name / 'truth.json').read_text())
+    if name not in _TRUTH:
+        from benchutil import one_key_once
+
+        t = json.loads((BENCH / name / 'truth.json').read_text())
+        t['notes'] = one_key_once(t['notes'])
+        _TRUTH[name] = t
+    return _TRUTH[name]
 
 
 def cached(name, key, fn):

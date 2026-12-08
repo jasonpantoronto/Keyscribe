@@ -38,6 +38,23 @@ def project_dir(pid: str) -> Path:
     return paths.library_dir() / pid
 
 
+def new_blank_project(title: str, composer: str = "", voice: bool = False) -> dict:
+    """A sheet written from scratch in the editor: no recording, nothing to analyse."""
+    now = dt.datetime.now()
+    pid = now.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+    pdir = paths.library_dir() / pid
+    pdir.mkdir(parents=True, exist_ok=False)
+    proj = {
+        "id": pid, "title": (title or "").strip()[:200] or "Untitled", "artist": (composer or "").strip()[:200],
+        "album": "", "source_path": None, "source_name": None, "duration": None, "blank": True,
+        "created": _now(), "updated": _now(), "status": "ready", "error": None, "edited": True,
+        "options": {**DEFAULT_OPTIONS, "layout": "vocal_piano" if voice else "piano"},
+        "overrides": {}, "analysis": {}, "lyrics_text": "", "lyrics_user": "", "version": 0,
+    }
+    write_json(pdir / "project.json", proj)
+    return proj
+
+
 def _clean_title(name: str) -> str:
     stem = Path(name).stem
     stem = re.sub(r"[_]+", " ", stem)

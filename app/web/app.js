@@ -207,7 +207,9 @@
     }
     if (!$("#settings-modal").hidden) renderQuality();
     const ready = st.engine.ready;
-    if (!ready || setupJob()) {
+    // a sheet written from scratch needs no AI engine: it can be opened while the engine installs
+    const blankOpen = S.current && (libItem(S.current) || {}).blank;
+    if ((!ready || setupJob()) && !blankOpen) {
       show("setup");
       renderSetup();
       return;
@@ -367,6 +369,41 @@
   }
   $("#btn-new").onclick = chooseFiles;
   $("#btn-choose").onclick = chooseFiles;
+
+  // ------------------------------------------------------------------ blank sheets
+  function newSheetDialog() {
+    const m = $("#new-modal");
+    if (!$("#n-key").options.length) $("#n-key").innerHTML = KEYS.map((k) => `<option value="${k}">${pretty(k)}</option>`).join("");
+    $("#n-title").value = "";
+    m.hidden = false;
+    $("#n-title").focus();
+  }
+  async function createBlank() {
+    const btn = $("#new-create");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const res = await api("/api/new", {
+        title: $("#n-title").value.trim(), composer: $("#n-composer").value.trim(), key: $("#n-key").value,
+        time_signature: $("#n-ts").value, bpm: +$("#n-bpm").value || 100, bars: +$("#n-bars").value || 16,
+        pickup_beats: +$("#n-pickup").value || 0, voice: !!$("#n-staves .on") && $("#n-staves .on").dataset.v === "voice",
+      });
+      $("#new-modal").hidden = true;
+      await refresh();
+      S.editWhenLoaded = res.created;      // open it ready to write
+      select(res.created);
+    } catch (e) { toastError(e); } finally { btn.disabled = false; }
+  }
+  for (const id of ["#btn-blank", "#btn-blank-home", "#btn-blank-setup"]) $(id).onclick = newSheetDialog;
+  $("#new-create").onclick = createBlank;
+  $$("#new-modal [data-close]").forEach((b) => (b.onclick = () => ($("#new-modal").hidden = true)));
+  $("#new-modal").addEventListener("mousedown", (e) => { if (e.target === $("#new-modal")) $("#new-modal").hidden = true; });
+  $("#new-modal").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.tagName !== "BUTTON") { e.preventDefault(); createBlank(); }
+    if (e.key === "Escape") $("#new-modal").hidden = true;
+    e.stopPropagation();
+  });
+  $$("#n-staves button").forEach((b) => (b.onclick = () => $$("#n-staves button").forEach((x) => x.classList.toggle("on", x === b))));
   $("#dropzone").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseFiles(); } });
   $("#dropzone").addEventListener("dblclick", chooseFiles);
 
@@ -557,6 +594,7 @@
 
   function fillHeader() {
     const p = S.project, a = p.analysis || {}, ov = p.overrides || {};
+    $("#btn-lyrics").hidden = !!p.blank;      // lyrics of a written sheet are typed in the editor
     const ti = $("#sheet-title");
     if (document.activeElement !== ti) ti.value = ov.title || p.title || "";
     const chips = [];
@@ -591,6 +629,7 @@
     $("#pages-wrap").scrollTop = scroll;
     box.classList.remove("dim");
     if (S.onPages) S.onPages();
+    if (S.editWhenLoaded === p.id) { S.editWhenLoaded = null; if (S.ed && S.ed.toggle && !S.ed.on) S.ed.toggle(true); }
   }
 
   function applyZoom() {
@@ -940,7 +979,14 @@
     setSeg("#f-quality", S.reQuality || projectQuality(o));
     const q = a.quality;
     $("#f-quality-used").textContent = q ? `Last analysed at ${q.label}: ${(q.models || []).join(" · ")}` : "";
-    $("#f-edits").hidden = !p.edited;
+    $("#f-edits").hidden = !p.edited || !!p.blank;
+    // a sheet written from scratch has no recording to analyse
+    $$("#drawer-adjust .rec-only").forEach((el) => (el.hidden = !!p.blank));
+    if (p.blank) {
+      keySel.options[0].textContent = a.key ? `As written · ${a.key}` : "As written";
+      $("#f-ts").options[0].textContent = a.time_signature ? `As written · ${a.time_signature}` : "As written";
+      $$("#f-layout button").forEach((b) => (b.disabled = !a.voice_staff));
+    }
   }
   $("#btn-revert").onclick = async () => {
     if (!S.project) return;
@@ -1221,6 +1267,7 @@
       if (S.drawer) { closeDrawers(); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); chooseFiles(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n" && !(S.ed && S.ed.on)) { e.preventDefault(); newSheetDialog(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") { e.preventDefault(); if (S.view === "sheet") doExport("pdf"); return; }
     if (S.view !== "sheet" || typing) return;
     if (S.ed && S.ed.on && S.ed.key && S.ed.key(e)) return;

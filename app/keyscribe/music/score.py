@@ -44,6 +44,7 @@ DYNAMICS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "sfz", "fp", "
 CLEFS = ("G2", "F4", "G2-8", "C3", "C4")
 BARLINES = ("double", "final", "dashed", "repeat-start", "repeat-end")
 PITCH_RANGE = {"vocal": (28, 100), "rh": (21, 108), "lh": (21, 108)}
+MAX_BARS = 2000
 
 
 class EditError(ValueError):
@@ -79,6 +80,38 @@ def new_doc() -> dict:
             "min_total": "4", "tempo": {"bpm": 100.0, "visible": True}, "staves": ["rh", "lh"],
             "clefs": {"vocal": "G2", "rh": "G2", "lh": "F4"}, "timing": {"beat_ql": "1", "beat_times": []},
             "next_id": 1, **{k: [] for k in KINDS.values()}}
+
+
+def blank_doc(*, title: str = "", composer: str = "", fifths: int = 0, mode: str = "major", num: int = 4,
+              den: int = 4, bpm: float = 100.0, bars: int = 16, pickup_beats: int = 0, voice: bool = False) -> dict:
+    """An empty sheet to write on: ``bars`` measures of rests (plus a pickup of whole beats)."""
+    if not (1 <= num <= 16 and den in (2, 4, 8, 16)):
+        raise EditError("bad time signature")
+    if not -7 <= int(fifths) <= 7:
+        raise EditError("key signature out of range")
+    if not 10 <= float(bpm) <= 400:
+        raise EditError("tempo out of range")
+    bars = int(min(MAX_BARS, max(1, int(bars))))
+    doc = new_doc()
+    doc["meta"].update(title=str(title or "")[:200], composer=str(composer or "")[:200])
+    doc["key"] = {"fifths": int(fifths), "mode": "minor" if mode == "minor" else "major"}
+    doc["time"] = {"num": int(num), "den": int(den)}
+    beat = beat_length(num, den)
+    pickup = beat * int(pickup_beats) if 0 < int(pickup_beats) * beat < bar_length(num, den) else Fraction(0)
+    doc["pickup"] = qs(pickup)
+    doc["total"] = qs(pickup + bars * bar_length(num, den))
+    doc["min_total"] = qs(pickup + bar_length(num, den))
+    doc["tempo"] = {"bpm": float(bpm), "visible": True}
+    doc["timing"] = {"beat_ql": qs(beat), "beat_times": []}
+    doc["staves"] = (["vocal"] if voice else []) + ["rh", "lh"]
+    doc["keep_vocal"] = bool(voice)
+    doc["written"] = True          # engraved with room to write in (music/render.py)
+    return doc
+
+
+def follows_recording(doc: dict) -> bool:
+    """Is the sheet tied to a recording's beat grid (so its bars cannot move in time)?"""
+    return len((doc.get("timing") or {}).get("beat_times") or []) >= 2
 
 
 def new_id(doc: dict, kind: str) -> str:
@@ -284,8 +317,9 @@ def normalize(doc: dict, touched: set | None = None) -> None:
     last = max([_end(n) for n in notes] + [q(doc.get("min_total", doc["total"]))], default=q(doc["total"]))
     if last > q(doc["total"]):
         doc["total"] = qs(last)
-        ms = measures(doc)
-        doc["total"] = qs(ms[-1]["end"]) if ms else qs(last)
+    ms = measures(doc)
+    if ms and ms[-1]["end"] != q(doc["total"]):      # always a whole number of bars
+        doc["total"] = qs(ms[-1]["end"])
     total = q(doc["total"])
     # key and time signatures, bar lines, endings and breaks belong to bar lines: after a time
     # signature change they move to the nearest one (time changes first, in order, since each
@@ -502,6 +536,9 @@ def apply_ops(doc: dict, ops: list[dict]) -> dict:
          {"op": "time", "num", "den"}                           (only while nothing depends on bar lines)
          {"op": "tempo", "bpm", "visible"}
          {"op": "clef", "staff", "clef"}                        (the opening clef of a staff)
+         {"op": "bars", "action": "insert" | "delete", "at": <measure index>, "count": n}
+            insert: n empty bars before measure ``at`` (at = number of measures: at the end)
+            delete: n bars from measure ``at`` on, with everything in them
     """
     created, touched = [], set()
     for op in ops:
@@ -597,10 +634,97 @@ def apply_ops(doc: dict, ops: list[dict]) -> dict:
             if op.get("staff") not in STAVES or op.get("clef") not in CLEFS:
                 raise EditError("bad clef")
             doc.setdefault("clefs", {})[op["staff"]] = op["clef"]
+        elif kind_op == "bars":
+            _edit_bars(doc, op)
         else:
             raise EditError(f"unknown operation {kind_op!r}")
     normalize(doc, touched)
     return {"created": created, "touched": sorted(touched)}
+
+
+def _edit_bars(doc: dict, op: dict) -> None:
+    """Insert empty bars or delete bars; everything after moves along.
+
+    A sheet that follows a recording keeps its bars in step with the audio, so there bars can only
+    be added after the end of the music and trailing empty bars past the recording removed."""
+    ms = measures(doc)
+    action = op.get("action")
+    count = int(op.get("count") or 1)
+    at = int(op.get("at", len(ms)))
+    if count < 1 or not 0 <= at <= len(ms):
+        raise EditError("no such bar")
+    total = q(doc["total"])
+    pickup = q(doc.get("pickup", 0))
+    recorded = follows_recording(doc)
+    first_full = 1 if pickup > 0 else 0
+
+    def shift(pos0: Fraction, delta: Fraction, drop_to: Fraction | None = None):
+        """Move everything at or after pos0 by delta; with drop_to, first delete [pos0, drop_to)."""
+        hi = drop_to if drop_to is not None else pos0
+        notes = []
+        for n in doc["notes"]:
+            on, end = q(n["on"]), _end(n)
+            if on >= hi:
+                n["on"] = qs(on + delta)
+            elif on >= pos0:
+                continue                                   # inside the deleted bars
+            elif end > pos0:
+                n["dur"] = qs(pos0 - on)                   # rings into the gap: cut at the bar line
+                n["tie"] = False
+            notes.append(n)
+        doc["notes"] = notes
+        for kind in ("chords", "dynamics", "texts", "changes", "barlines", "breaks"):
+            keep = []
+            for e in doc.get(kind, []):
+                at_ = q(e["at"])
+                if at_ >= hi:
+                    e["at"] = qs(at_ + delta)
+                elif at_ >= pos0 and not (kind == "barlines" and at_ == pos0):
+                    continue
+                keep.append(e)
+            doc[kind] = keep
+        for kind in ("hairpins", "ottavas", "pedals", "endings"):
+            keep = []
+            for e in doc.get(kind, []):
+                a, b = q(e["start"]), q(e["end"])
+                a2 = a + delta if a >= hi else min(a, pos0)
+                b2 = b + delta if b >= hi else min(b, pos0)
+                if b2 > a2:
+                    e["start"], e["end"] = qs(a2), qs(b2)
+                    keep.append(e)
+            doc[kind] = keep
+
+    if action == "insert":
+        if len(ms) + count > MAX_BARS:
+            raise EditError("that is more bars than a sheet can hold")
+        if at < first_full and len(ms) > first_full:
+            raise EditError("bars cannot go before the pickup")
+        ref = ms[at - 1] if at > 0 else ms[0]      # the time signature in force just before
+        length = bar_length(ref["num"], ref["den"]) * count
+        pos0 = ms[at]["start"] if at < len(ms) else total
+        if recorded and pos0 < total:
+            last = max([_end(n) for n in doc["notes"]], default=Fraction(0))
+            if pos0 < last:
+                raise EditError("This sheet follows a recording, so bars can only be added after the music ends.")
+        shift(pos0, length)
+        doc["total"] = qs(total + length)
+    elif action == "delete":
+        if at >= len(ms):
+            raise EditError("no such bar")
+        count = min(count, len(ms) - at)
+        if at < first_full:
+            raise EditError("the pickup bar cannot be deleted")
+        if len(ms) - count < first_full + 1:
+            raise EditError("a sheet needs at least one bar")
+        a, b = ms[at]["start"], ms[at + count - 1]["end"]
+        if recorded:
+            if b < total or a < q(doc.get("min_total", 0)):
+                raise EditError("This sheet follows a recording, so only empty bars after the recording can be removed.")
+        shift(a, -(b - a), drop_to=b)
+        doc["total"] = qs(total - (b - a))
+        doc["min_total"] = qs(min(q(doc.get("min_total", doc["total"])), q(doc["total"])))
+    else:
+        raise EditError("unknown bar operation")
 
 
 # --------------------------------------------------------------------------- transposition

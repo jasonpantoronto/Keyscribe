@@ -18,7 +18,7 @@ This is written for songs with one singer and a piano, the case Keyscribe is mad
 experimental option ("Recover muffled notes" in the Adjust panel), off by default: on our voice +
 piano benchmark (tests/bench_vp.py, docs/ACCURACY.md) the separated piano was clean enough that
 the check never found a note the separated track had lost, and every note it added was wrong.
-The settings below are cautious (note F1 98.59 with the check against 98.64 without it); real
+The settings below are cautious (note F1 99.3 with the check against 99.4 without it); real
 recordings, where the separation muffles the piano more, are what it is for.
 """
 from __future__ import annotations

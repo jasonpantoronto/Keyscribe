@@ -15,8 +15,11 @@
       <img src="/static/logo.svg" alt="" class="brand-logo">
       <span class="brand-name">Keyscribe</span>
     </div>
-    <button class="btn primary block" id="btn-new" title="Open a song (Ctrl+O)">
-      <svg class="i"><use href="#i-plus"/></svg><span>New sheet</span>
+    <button class="btn primary block" id="btn-new" title="Turn a song into a sheet (Ctrl+O)">
+      <svg class="i"><use href="#i-music"/></svg><span>Open a song</span>
+    </button>
+    <button class="btn ghost block" id="btn-blank" title="Write a sheet from scratch in the editor (Ctrl+N)">
+      <svg class="i"><use href="#i-pencil"/></svg><span>Blank sheet</span>
     </button>
     <div class="lib-head"><span>Library</span><span class="lib-count" id="lib-count"></span></div>
     <div class="library" id="library" role="list"></div>
@@ -48,6 +51,7 @@
         <div class="setup-actions">
           <button class="btn primary large" id="btn-setup-start"><svg class="i"><use href="#i-download"/></svg><span>Install AI engine</span></button>
           <button class="btn ghost" id="btn-setup-cancel" hidden>Pause</button>
+          <button class="btn ghost" id="btn-blank-setup" title="Writing your own sheets does not need the AI engine"><svg class="i"><use href="#i-pencil"/></svg><span>Write a blank sheet</span></button>
         </div>
         <p class="fine">About <span id="setup-size">7 GB</span> download · needs ~12 GB free disk space · resumes if interrupted</p>
       </div>
@@ -64,6 +68,7 @@
           <p>Drop an MP3, WAV, FLAC, M4A — or even a video. Keyscribe removes the vocals, finds the piano and writes out every note, with tempo, time signature, chords and lyrics.</p>
           <button class="btn primary large" id="btn-choose"><svg class="i"><use href="#i-music"/></svg><span>Choose a song</span></button>
           <div class="dz-hint">or drag &amp; drop files anywhere · <kbd>Ctrl</kbd>+<kbd>O</kbd></div>
+          <button class="btn ghost" id="btn-blank-home"><svg class="i"><use href="#i-pencil"/></svg><span>Or write a sheet from scratch</span></button>
         </div>
         <div class="features">
           <div class="feature"><svg class="i"><use href="#i-mic-off"/></svg><div><b>Vocals removed</b><span>Studio-grade separation isolates the piano</span></div></div>
@@ -222,31 +227,31 @@
                 <select id="f-ts"><option value="">Auto</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option><option>12/8</option><option>2/2</option></select></div>
             </div>
             <div class="field"><label for="f-bpm">Tempo marking (BPM)</label>
-              <div class="inline"><input id="f-bpm" type="number" min="20" max="300" step="1"><button class="mini" id="f-bpm-auto" title="Use the detected tempo">Detected</button></div></div>
-            <div class="field"><label>Beat grid</label>
+              <div class="inline"><input id="f-bpm" type="number" min="20" max="300" step="1"><button class="mini rec-only" id="f-bpm-auto" title="Use the detected tempo">Detected</button></div></div>
+            <div class="field rec-only"><label>Beat grid</label>
               <div class="seg" id="f-scale"><button data-v="0.5">Half time</button><button data-v="1" class="on">Detected</button><button data-v="2">Double time</button></div>
               <div class="help">Use this if notes look twice too long or too short.</div></div>
-            <div class="field"><label>Bar lines</label>
+            <div class="field rec-only"><label>Bar lines</label>
               <div class="stepper wide" id="f-baroffset"><button data-d="-1">← Earlier</button><span>0</span><button data-d="1">Later →</button></div>
               <div class="help">Shift where bars start if beat 1 looks misplaced.</div></div>
             <div class="field"><label>Layout</label>
               <div class="seg" id="f-layout"><button data-v="vocal_piano">Voice + piano</button><button data-v="piano">Piano only</button></div></div>
-            <div class="field"><label>Detail</label>
+            <div class="field rec-only"><label>Detail</label>
               <div class="seg" id="f-detail"><button data-v="full">Full</button><button data-v="simple">Simplified</button></div></div>
             <div class="toggles">
               <label class="toggle"><input type="checkbox" id="f-chords"><span></span>Chord symbols</label>
               <label class="toggle"><input type="checkbox" id="f-pedal"><span></span>Pedal marks</label>
               <label class="toggle"><input type="checkbox" id="f-dynamics"><span></span>Dynamics</label>
-              <label class="toggle" title="Bars that repeat in the music are written the same way each time, where the audio agrees"><input type="checkbox" id="f-consistency"><span></span>Even out repeated bars</label>
+              <label class="toggle rec-only" title="Bars that repeat in the music are written the same way each time, where the audio agrees"><input type="checkbox" id="f-consistency"><span></span>Even out repeated bars</label>
               <label class="toggle" id="f-mixcheck-row" title="Compares the separated piano with the original recording and puts back piano notes the vocal removal muffled"><input type="checkbox" id="f-mix_check"><span></span>Recover muffled notes (experimental)</label>
             </div>
             <div class="help" id="f-mixcheck-help" hidden>Try “Recover muffled notes” if piano notes are missing where the singer is loud. It compares the separated piano with the original recording.</div>
             <div class="field"><label>Paper</label>
               <div class="seg" id="f-paper"><button data-v="letter">Letter</button><button data-v="a4">A4</button></div></div>
-            <div class="divider"></div>
-            <div class="field"><label for="f-source">What to transcribe</label>
+            <div class="divider rec-only"></div>
+            <div class="field rec-only"><label for="f-source">What to transcribe</label>
               <select id="f-source"><option value="auto">Automatic (piano if found)</option><option value="piano">Only the piano</option><option value="full">Whole accompaniment</option></select></div>
-            <div class="field"><label>Accuracy</label>
+            <div class="field rec-only"><label>Accuracy</label>
               <div class="seg" id="f-quality"><button data-v="fast">Fast</button><button data-v="high">High</button><button data-v="max">Maximum</button></div>
               <div class="help" id="f-quality-used"></div>
               <button class="btn ghost block" id="btn-reanalyse"><svg class="i"><use href="#i-refresh"/></svg><span>Re-analyse song</span></button></div>
@@ -315,6 +320,33 @@
           <p class="credits">Built on open research: BS-RoFormer and Mel-Band RoFormer (vocal separation), BS-RoFormer SW and HT-Demucs (instrument separation), Transkun v2, hFT-Transformer and Aria-AMT (piano transcription), the “Cluster and Separate” graph network (left/right hands), Beat This! (beat &amp; meter), Whisper large-v2 + stable-ts (lyrics), CREPE (vocal melody) and Verovio (engraving). Notes are played with the Salamander Grand Piano by Alexander Holm (CC BY 3.0).</p>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="modal" id="new-modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head"><b>Blank sheet</b><button class="icon-btn" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="modal-body new-sheet">
+        <div class="field"><label for="n-title">Title</label><input id="n-title" type="text" spellcheck="false" placeholder="Untitled" maxlength="200"></div>
+        <div class="field"><label for="n-composer">Composer</label><input id="n-composer" type="text" spellcheck="false" maxlength="200"></div>
+        <div class="field-row">
+          <div class="field"><label for="n-key">Key</label><select id="n-key"></select></div>
+          <div class="field"><label for="n-ts">Time signature</label>
+            <select id="n-ts"><option>2/4</option><option>3/4</option><option selected>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option><option>12/8</option><option>2/2</option><option>3/8</option></select></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="n-bpm">Tempo (beats per minute)</label><input id="n-bpm" type="number" min="20" max="300" step="1" value="100"></div>
+          <div class="field"><label for="n-bars">Bars</label><input id="n-bars" type="number" min="1" max="400" step="1" value="16"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="n-pickup">Pickup (upbeat)</label>
+            <select id="n-pickup"><option value="0">None</option><option value="1">1 beat</option><option value="2">2 beats</option><option value="3">3 beats</option></select></div>
+          <div class="field"><label>Staves</label>
+            <div class="seg" id="n-staves"><button data-v="piano" class="on">Piano</button><button data-v="voice">Voice + piano</button></div></div>
+        </div>
+        <div class="help">You can change all of this later, and add or remove bars as you write.</div>
+      </div>
+      <div class="modal-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="new-create"><svg class="i"><use href="#i-pencil"/></svg><span>Create</span></button></div>
     </div>
   </div>
 

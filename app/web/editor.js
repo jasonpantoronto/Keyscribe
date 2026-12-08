@@ -319,7 +319,13 @@
     const L = sg && staffLines(sg);
     const out = [...pts.values()].sort((a, b) => a[0] - b[0]);
     if (L) {
-      if (!out.length || out[0][0] > m.start + 1e-6) out.unshift([m.start, out.length ? Math.min(out[0][1] - 60, L.x1 + 0.1 * (L.x2 - L.x1)) : L.x1 + 0.1 * (L.x2 - L.x1)]);
+      // an empty bar: the music starts after the clef, key and time signature (if the bar shows them)
+      let free = L.x1;
+      for (const g of mg.querySelectorAll("g.clef, g.keySig, g.meterSig")) {
+        try { const bb = g.getBBox(); if (bb.width && bb.x + bb.width > free && bb.x < L.x1 + 0.6 * (L.x2 - L.x1)) free = bb.x + bb.width; } catch (e) { /* not drawn */ }
+      }
+      const x0 = free + 0.05 * (L.x2 - free);
+      if (!out.length || out[0][0] > m.start + 1e-6) out.unshift([m.start, out.length ? Math.min(out[0][1] - 60, x0) : x0]);
       out.push([m.end, L.x2 - 40]);
     }
     return out;
@@ -562,7 +568,11 @@
   // ---------------------------------------------------------------- note input (keyboard)
   function cursorFromSel() {
     const sp = selSpan();
-    if (sp) return { staff: sp.staff, voice: sp.voice || E.voice, pos: sp.on };
+    if (sp) {
+      // after a selected note; at a selected rest or bar (which typing fills)
+      const onNote = !E.selBars && E.sel.some((id) => /^n\d/.test(id) && E.byId.has(id));
+      return { staff: sp.staff, voice: sp.voice || E.voice, pos: onNote && sp.end > sp.on ? sp.end : sp.on };
+    }
     return { staff: "rh", voice: E.voice, pos: E.meas.length ? E.meas[0].start : 0 };
   }
   function typeLetter(letter, addToChord) {
@@ -730,7 +740,11 @@
       ["Show the tempo mark", "♩=", () => send([{ op: "tempo", visible: true }])],
     ],
     bars: () => [
-      ["label", "Bar lines"],
+      ["label", "Bars"],
+      ["Add a bar at the end", "+1", () => addBars(1)], ["Add 4 bars at the end", "+4", () => addBars(4)],
+      ["Insert a bar before this one", "⇥", insertBar],
+      ["Delete the selected bars", "✕", deleteBars],
+      ["sep"], ["label", "Bar lines"],
       ["Double bar line (end of bar)", "‖", () => addAt("barlines", { type: "double" }, { measureEnd: true })],
       ["Final bar line", "𝄂", () => addAt("barlines", { type: "final" }, { measureEnd: true })],
       ["Dashed bar line", "┆", () => addAt("barlines", { type: "dashed" }, { measureEnd: true })],
@@ -747,6 +761,25 @@
       ["Start a new page after this bar", "⤓", () => breakAfter("page")],
     ],
   };
+  // whole bars: the selected bars, or the bars the selected notes are in
+  function curBars() {
+    if (E.selBars) return E.selBars;
+    const sp = selSpan();
+    if (!sp) { toast("Select a bar first", "Click an empty part of a bar, or a note in it.", { timeout: 3500 }); return null; }
+    const a = measureIndexAt(sp.on), b = measureIndexAt(Math.max(sp.on, sp.end - 1e-6));
+    return [a, Math.max(a, b)];
+  }
+  function addBars(n) { send([{ op: "bars", action: "insert", at: E.meas.length, count: n }]); }
+  function insertBar() {
+    const b = curBars();
+    if (b) send([{ op: "bars", action: "insert", at: b[0], count: 1 }]);
+  }
+  function deleteBars() {
+    const b = curBars();
+    if (!b) return;
+    E.sel = []; E.selBars = null;
+    send([{ op: "bars", action: "delete", at: b[0], count: b[1] - b[0] + 1 }], { keepSel: false });
+  }
   function openMenu(name, btn) {
     const menu = $("#ed-menu");
     if (!menu.hidden && menu.dataset.name === name) { closeMenu(); return; }

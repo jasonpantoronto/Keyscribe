@@ -186,8 +186,9 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
     # the sheet is engraved (ml/fusion.py). Not done when the piano was pulled out of a band.
     mix_check = (qp.get("mix_check", True) and decision.get("source") == "accompaniment"
                  and vocal_share > 0.004 and opts.get("vocals", True))
+    tune_info: dict = {}
     notes, pedals, used, mix_notes = transcribe_piano(piano_sig, qp, device_pref, reporter,
-                                                      mix=mix if mix_check else None)
+                                                      mix=mix if mix_check else None, info=tune_info)
     write_json(data_dir / "notes.json", {"notes": notes, "pedals": pedals, "models": used})
     if mix_notes is not None:
         write_json(data_dir / "notes_mix.json", {"notes": mix_notes})
@@ -264,10 +265,12 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
     _update_project(pdir, analysis={
         "has_vocals": bool(has_vocals), "vocal_share": round(float(vocal_share), 4),
         "mix_check": bool(has_vocals and (data_dir / "notes_mix.json").exists()),
+        "tuning_cents": tune_info.get("tuning_cents"), "tuning_corrected": bool(tune_info.get("tuning_corrected")),
         "piano_source": decision, "language": language, "beat_source": beats_json["source"],
         "timings": {k: round(v, 1) for k, v in timings.items()},
         "quality": {"preset": qp["preset"], "label": quality.LABELS[qp["preset"]],
-                    "models": quality.describe({**qp, "hft": "hft" in used, "aria": "aria" in used})},
+                    "models": quality.describe({**qp, "hft": "hft" in used, "aria": "aria" in used})
+                    + _tuning_line(tune_info)},
     })
 
     # 8. engrave ---------------------------------------------------------------------
@@ -276,17 +279,50 @@ def run_full(pdir: Path, reporter: Reporter, device_pref: str = "auto") -> dict:
     return summary
 
 
+def _tuning_line(info: dict) -> list[str]:
+    """What the Adjust panel says about a recording that was off concert pitch."""
+    if not info.get("tuning_corrected"):
+        return []
+    c = float(info.get("tuning_cents") or 0)
+    return [f"Tuning: {abs(c):.0f} cents {'sharp' if c > 0 else 'flat'}, corrected for the transcription"]
+
+
 def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Reporter,
-                     mix: np.ndarray | None = None):
+                     mix: np.ndarray | None = None, info: dict | None = None):
     """Run the piano transcriber(s) of the accuracy setting and merge them by note voting.
 
     With ``mix``, Transkun also transcribes the original mix (for ml/fusion.py).
+    A recording that is clearly off concert pitch is brought to it first (ml/tuning.py); ``info``
+    receives {"tuning_cents", "tuning_corrected"}.
     Returns (notes, pedals, used, mix_notes) where used lists the models that took part."""
     from . import quality
     from .ml.ensemble import agreement, combine
     from .ml.piano import PianoTranscriber
     from .ml.runtime import free_memory, is_oom
     from .progress import Cancelled
+
+    k_time = 1.0
+    try:
+        from .ml import tuning
+
+        cents, conf = tuning.estimate_tuning(sig, SR)
+        corrected = conf >= tuning.MIN_CONFIDENCE and abs(cents) >= tuning.THRESHOLD
+        if corrected:
+            sig, k_time = tuning.to_concert_pitch(sig, SR, cents)
+            if mix is not None:
+                mix, _ = tuning.to_concert_pitch(mix, SR, cents)
+            log.info("Tuning: %+.0f cents from concert pitch; transcribing at concert pitch", cents)
+        if info is not None:
+            info.update(tuning_cents=round(float(cents), 1), tuning_corrected=bool(corrected))
+    except Exception as exc:
+        log.warning("Tuning check failed: %s", exc, exc_info=True)
+
+    def original_time(items):
+        """Times measured on the pitch-corrected audio, back on the recording's clock."""
+        if k_time != 1.0:
+            for n in items or ():
+                n["start"], n["end"] = float(n["start"]) * k_time, float(n["end"]) * k_time
+        return items
 
     views = quality.TRANSKUN_VIEWS[:max(1, qp["transkun_views"])]
     cost = {"tk": 1.0, "hft": 0.7, "aria": 3.0}
@@ -359,7 +395,7 @@ def transcribe_piano(sig: np.ndarray, qp: dict, device_pref: str, reporter: Repo
     used += list(extra)
     notes = combine(tk_runs, extra.get("hft"), extra.get("aria"), extra_votes=qp["preset"] == "max", pedals=pedals)
     reporter.progress(1.0, force=True)
-    return notes, pedals, used, mix_notes
+    return original_time(notes), original_time(pedals), used, original_time(mix_notes)
 
 
 def _lyrics(pdir: Path, vocals: np.ndarray, reporter: Reporter, device_pref: str, proj: dict):

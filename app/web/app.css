@@ -468,3 +468,9 @@ textarea { height: 300px; padding: 10px 12px; resize: vertical; line-height: 1.6
   font: 14px var(--font); outline: none; box-shadow: var(--shadow); }
 .chip.edited { color: #6aa7ff; background: rgba(31, 111, 235, .12); border-color: transparent; }
 #btn-edit.on { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* blank sheets */
+.sidebar #btn-blank { margin-top: 8px; }
+.home #btn-blank-home { margin-top: 14px; }
+.new-sheet { display: flex; flex-direction: column; gap: 12px; }
+.new-sheet .help { color: var(--text-3, var(--text-2)); font-size: 12.5px; }

@@ -92,7 +92,7 @@ class App:
             "artist": p.get("artist"), "status": p.get("status"), "created": p.get("created"),
             "duration": p.get("duration"), "error": p.get("error"), "version": p.get("version", 0),
             "key": a.get("key_short"), "bpm": a.get("bpm"), "time_signature": a.get("time_signature"),
-            "pages": a.get("pages"),
+            "pages": a.get("pages"), "blank": bool(p.get("blank")),
         }
 
     def project(self, pid: str) -> dict:
@@ -153,6 +153,36 @@ class App:
             created.append(proj["id"])
         return {"created": created, "errors": errors}
 
+    def new_blank(self, body: dict) -> dict:
+        """Create an empty sheet to write in the editor."""
+        from .music import score as S
+        from .music.theory import key_from_name
+
+        body = body or {}
+        try:
+            num, den = (int(x) for x in str(body.get("time_signature") or "4/4").split("/"))
+            key = key_from_name(str(body.get("key") or "C major"))
+            doc = S.blank_doc(title=str(body.get("title") or ""), composer=str(body.get("composer") or ""),
+                              fifths=key.fifths, mode=key.mode, num=num, den=den,
+                              bpm=float(body.get("bpm") or 100), bars=int(body.get("bars") or 16),
+                              pickup_beats=int(body.get("pickup_beats") or 0), voice=bool(body.get("voice")))
+        except S.EditError as exc:
+            raise ValueError(str(exc)) from None
+        except (TypeError, ValueError, AttributeError, KeyError, IndexError):
+            raise ValueError("Those sheet settings are not valid.") from None
+        proj = library.new_blank_project(doc["meta"]["title"], doc["meta"]["composer"], bool(body.get("voice")))
+        pdir = library.project_dir(proj["id"])
+        doc["meta"]["title"] = proj["title"]
+        try:
+            from .engrave import write_json
+
+            write_json(pdir / "score" / "doc.json", doc)
+            self.engrave(proj["id"])
+        except Exception:
+            library.delete_project(proj["id"])
+            raise
+        return {"created": proj["id"]}
+
     REBUILD_OVERRIDES = ("bar_offset", "tempo_scale")
     REBUILD_OPTIONS = ("detail", "consistency", "mix_check")
 
@@ -162,9 +192,15 @@ class App:
             raise KeyError("This sheet no longer exists.")
         pdir = library.project_dir(pid)
         edited = is_edited(pdir, proj)
+        blank = bool(proj.get("blank"))
+        if blank:
+            # nothing to analyse or rebuild: only the settings that apply to a written sheet
+            body = {**body, "reprocess": False, "discard_edits": False}
+            body["overrides"] = {k: v for k, v in (body.get("overrides") or {}).items()
+                                 if k not in self.REBUILD_OVERRIDES} if isinstance(body.get("overrides"), dict) else None
         fields = {}
         if "options" in body and isinstance(body["options"], dict):
-            allowed = set(library.DEFAULT_OPTIONS)
+            allowed = set(library.DEFAULT_OPTIONS) - (set(self.REBUILD_OPTIONS) | {"quality", "source_mode"} if blank else set())
             fields["options"] = {k: v for k, v in body["options"].items() if k in allowed}
         new_ov = None
         if "overrides" in body and isinstance(body["overrides"], dict):
@@ -333,6 +369,8 @@ class App:
         pdir = library.project_dir(pid)
         if self.jobs.busy_project(pid):
             raise RuntimeError("This song is still being processed.")
+        if (library.get_project(pid) or {}).get("blank"):
+            raise RuntimeError("This sheet was written from scratch, so there is no transcription to go back to.")
         with self.edit_lock:
             self._push_history(pid, pdir)
             library.update_project(pid, edited=False)
@@ -358,6 +396,8 @@ class App:
         return {"job": job.id}
 
     def retry(self, pid: str, preset: str | None = None) -> dict:
+        if (library.get_project(pid) or {}).get("blank"):
+            raise RuntimeError("This sheet was written from scratch, so there is no song to analyse.")
         if self.jobs.busy_project(pid):
             return {"queued": True}
         if preset is not None:
@@ -662,6 +702,8 @@ def make_handler(app: App):
                 body = self._body()
                 if path == "/api/open":
                     return self._json(app.open_files(list(body.get("paths") or [])))
+                if path == "/api/new":
+                    return self._json(app.new_blank(body))
                 if path == "/api/settings":
                     s = settings.save(body or {})
                     if "quality" in (body or {}):

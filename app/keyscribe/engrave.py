@@ -90,8 +90,9 @@ def _mix_check(pdir: Path, notes: list[dict], stats: dict) -> list[dict]:
         with np.load(data / "pitch.npz") as z:
             f0 = z["f0"].astype(float)
         audio = Path(pdir) / "audio"
-        out = fuse(notes, mix.get("notes", []), f0, from_file(audio / "mix.flac"), stats=stats,
-                   ev_acc=from_file(audio / "piano.flac"))
+        cents = (read_json(Path(pdir) / "project.json", {}).get("analysis") or {}).get("tuning_cents") or 0.0
+        out = fuse(notes, mix.get("notes", []), f0, from_file(audio / "mix.flac", cents), stats=stats,
+                   ev_acc=from_file(audio / "piano.flac", cents))
         log.info("Mix check: %s", stats)
         return out
     except Exception as exc:
@@ -164,7 +165,7 @@ def build_auto_doc(pdir: Path, proj: dict, progress=None) -> tuple[dict, dict]:
         starts = ([Fraction(0)] if pickup > 0 else []) + [pickup + k * grid.bar_ql
                                                           for k in range(int((total - pickup) / grid.bar_ql) + 1)
                                                           if pickup + k * grid.bar_ql < total]
-        ev = load_evidence(pdir / "audio" / "piano.flac")
+        ev = load_evidence(pdir / "audio" / "piano.flac", (proj.get("analysis") or {}).get("tuning_cents") or 0.0)
 
         def time_of_ql(x):
             return grid.time_of_beat(float(Fraction(x) / bq_) - grid.pickup_beats)
@@ -205,7 +206,8 @@ def render_doc(pdir: Path, doc: dict, opts: dict, progress=None) -> int:
     meta = doc.get("meta", {})
     header = {"title": meta.get("title") or "Untitled", "subtitle": meta.get("subtitle") or "",
               "composer": meta.get("composer") or "", "left": meta.get("lyricist") or ""}
-    svgs = render_svgs(xml, opts.get("paper", "letter"), header=header, emitted=emitted)
+    svgs = render_svgs(xml, opts.get("paper", "letter"), header=header, emitted=emitted,
+                       roomy=bool(doc.get("written")))
     pages_dir = score_dir / "pages"
     tmp_dir = score_dir / "pages.new"
     if tmp_dir.exists():
@@ -242,7 +244,8 @@ def doc_summary(doc: dict, opts: dict) -> dict:
         "notes": len(piano),
         "vocal_notes": len(vocal),
         "chords": len(doc.get("chords", [])),
-        "has_vocal_staff": bool(vocal) and opts.get("layout", "vocal_piano") == "vocal_piano"
+        "voice_staff": bool(vocal) or bool(doc.get("keep_vocal")),
+        "has_vocal_staff": (bool(vocal) or bool(doc.get("keep_vocal"))) and opts.get("layout", "vocal_piano") == "vocal_piano"
         and opts.get("vocals", True),
     }
 

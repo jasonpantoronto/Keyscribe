@@ -33,7 +33,9 @@ HARMONICS = 6
 
 
 class NoteEvidence:
-    def __init__(self, audio: np.ndarray, sr: int):
+    def __init__(self, audio: np.ndarray, sr: int, cents: float = 0.0):
+        """cents: the recording's tuning relative to concert pitch (ml/tuning.py)."""
+        self.tune = 2.0 ** (float(cents or 0.0) / 1200.0)
         from ..audio_io import resample
 
         x = audio.mean(0) if audio.ndim == 2 else audio
@@ -75,7 +77,7 @@ class NoteEvidence:
         i = int(round(t * SR))
         after = self._spec(i + self.gap)
         before = self._spec(i - self.gap - self.nb, before=True)
-        f0 = 440.0 * 2 ** ((int(pitch) - 69) / 12)
+        f0 = 440.0 * self.tune * 2 ** ((int(pitch) - 69) / 12)
         beta = 1e-4 * min(3.0, max(0.3, (int(pitch) - 20) / 30.0))
         h = np.arange(1, HARMONICS + 1)
         fh = f0 * h * np.sqrt(1 + beta * h * h)
@@ -95,7 +97,7 @@ class NoteEvidence:
         return min(every, 1.5 * float(np.sum((w * gain)[odd]) / np.sum(w[odd])))
 
 
-def from_file(path) -> NoteEvidence | None:
+def from_file(path, cents: float = 0.0) -> NoteEvidence | None:
     """Evidence for a saved audio file (e.g. the project's audio/piano.flac), or None."""
     try:
         from ..audio_io import read_audio
@@ -103,7 +105,7 @@ def from_file(path) -> NoteEvidence | None:
         p = Path(path)
         if not p.exists():
             return None
-        return NoteEvidence(read_audio(p), 44100)
+        return NoteEvidence(read_audio(p), 44100, cents)
     except Exception:
         return None
 

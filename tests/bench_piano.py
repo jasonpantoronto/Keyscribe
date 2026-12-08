@@ -86,7 +86,11 @@ def load_cache(v, c, n):
 def score(conds, names, combos):
     from keyscribe.ml.ensemble import vote
 
+    from benchutil import one_key_once
+
     truth = json.load(open(BENCH / 'truth.json'))
+    for t in truth.values():
+        t['notes'] = one_key_once(t['notes'])
     rows = []
     for label, spec in combos:
         per = {}

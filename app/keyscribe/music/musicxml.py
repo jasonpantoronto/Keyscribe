@@ -435,7 +435,8 @@ def write_musicxml(doc: dict, path=None, *, layout: str = "vocal_piano", show_ch
     meas = S.measures(doc)
     staves_present = doc.get("staves") or ["rh", "lh"]
     vocal_notes = [n for n in doc["notes"] if n["staff"] == "vocal"]
-    has_vocal = layout == "vocal_piano" and "vocal" in staves_present and bool(vocal_notes)
+    # (a sheet written from scratch keeps its empty voice staff, to be written on)
+    has_vocal = layout == "vocal_piano" and "vocal" in staves_present and (bool(vocal_notes) or bool(doc.get("keep_vocal")))
     top = "vocal" if has_vocal else "rh"
     lyr_map = piano_lyrics(doc) if not has_vocal else {}
     ties = S.tied_chains(doc)
